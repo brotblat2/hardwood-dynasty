@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { Highlight } from './highlights.ts';
 import type { GameState } from '../../../packages/contracts/index.ts';
 import type { GameRenderer, Camera } from '../../../packages/rendering/index.ts';
 
@@ -24,17 +25,22 @@ export function record(frames: GameState[], state: GameState) {
 }
 
 export function Replay({
-  frames,
+  frames: rolling,
+  clips,
   renderer,
   close,
   restore,
 }: {
   frames: GameState[];
+  clips: Highlight[];
   renderer: GameRenderer;
   close: () => void;
   restore: Camera;
 }) {
-  const [angle, setAngle] = useState<Camera>('cinematic');
+  const [selected, select] = useState(-1);
+  const current = clips[selected];
+  const frames = current?.frames ?? rolling;
+  const [angle, setAngle] = useState<Camera>('track');
   const [rate, setRate] = useState(0.5);
   const [playing, play] = useState(true);
   const [frame, show] = useState(0);
@@ -62,7 +68,30 @@ export function Replay({
   }, [frames, renderer, rate, playing, angle]);
   return (
     <div className="film">
-      <strong>INSTANT REPLAY</strong>
+      <div className="film-header">
+        <strong>{current ? 'HIGHLIGHTS' : 'INSTANT REPLAY'}</strong>
+        {clips.length > 0 && (
+          <select
+            value={selected}
+            aria-label="Replay clip"
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              pos.current = 0;
+              select(value);
+              show(0);
+              play(true);
+              setAngle(value !== -1 && /dunk|oop|putback/i.test(clips[value].title) ? 'rim' : 'track');
+            }}
+          >
+            <option value={-1}>Last possession · {(rolling.length / 60).toFixed(1)}s</option>
+            {clips.map((clip, index) => (
+              <option key={clip.tick} value={index}>
+                {clip.title}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
       <div className="film-controls">
         <button
           onClick={() => {
@@ -72,6 +101,18 @@ export function Replay({
         >
           {playing ? 'Pause' : 'Play'}
         </button>
+        {current && (
+          <button
+            onClick={() => {
+              play(false);
+              pos.current = current.impact;
+              show(current.impact);
+              renderer.draw(frames[current.impact]);
+            }}
+          >
+            Key frame
+          </button>
+        )}
         <output>{(frame / 60).toFixed(1)}s</output>
         <input
           aria-label="Replay position"
@@ -94,6 +135,8 @@ export function Replay({
           ))}
         </select>
         <select aria-label="Replay angle" value={angle} onChange={(e) => setAngle(e.target.value as Camera)}>
+          <option value="track">Tracking</option>
+          <option value="rim">Rim cam</option>
           <option value="cinematic">Cinema</option>
           <option value="courtside">Courtside</option>
           <option value="broadcast">Broadcast</option>

@@ -60,7 +60,10 @@ function pressure(s: Court, p: P) {
     const radius = 1.68 + (q.profile.wingspan ?? q.profile.height) - 2 + grade * 0.003;
     const effort = jump > 0.12 ? 1.02 : q.action?.handsUp ? 0.78 : q.action?.intenseD ? 0.55 : 0.37;
     const value =
-      limit((radius - size(delta)) / 1.59) * limit(0.64 + 0.47 * angle, 0.14, 1) * effort * (0.66 + grade * 0.0044);
+      limit((radius - size(delta)) / 1.59) *
+      limit(0.64 + 0.47 * angle, 0.14, 1) *
+      effort *
+      (0.66 + grade * 0.0044);
     if (value > amount) {
       amount = value;
       def = q;
@@ -86,7 +89,10 @@ function gather(s: Court, p: P, c: Control, ai: boolean, oop: boolean): Gather {
     range = dist(a, rim);
   const rating = p.profile.ratings,
     free = !!s.freeThrow;
-  const ready = !!r.lastPass && s.tick - r.caught < 37;
+  const b = body(s, p);
+  const putback = oop && b.board === s.tick;
+  const ready = !!r.lastPass && s.tick - r.caught < 37 && b.steps < 0.96;
+  const startRise = p.action?.jumpHeight ?? 0;
   const drive = dot(unit(sub(rim, a)), p.velocity);
   let style: ShotType =
     c.shotType ??
@@ -96,15 +102,21 @@ function gather(s: Court, p: P, c: Control, ai: boolean, oop: boolean): Gather {
     oop ||
     (range < 2.87 &&
       c.sprint &&
+      (!c.shotType || c.shotType === 'dunk' || c.shotType === 'layup' || c.shotType === 'contactDunk') &&
       (drive > 1.15 || range < 1.5) &&
       p.profile.height + rating.finishing * 0.004 > 2.21)
   )
     style = pressure(s, p).amount > 0.44 ? 'contactDunk' : 'dunk';
   else if (isDunk(style)) style = 'layup';
   if (range > 4.25 && (isFinish(style) || style === 'hook' || style === 'floater')) style = 'pullUp';
-  if (body(s, p).move?.type === 'stepBack' && range > 3) style = 'stepBack';
+  if ((b.move?.type === 'stepBack' || b.move?.type === 'snatchBack') && range > 3) style = 'stepBack';
+  if (isFinish(style) && Math.abs(a.z) > 0.4) b.hand = a.z * sign(s) > 0 ? -1 : 1;
+  const quickness = limit((rating.handling + rating.shooting - 145) / 47, -0.7, 1);
+  const releaseTempo = (p.profile.height - 2) * 0.14 - quickness * 0.042;
   const ideal = oop
-    ? 0.23
+    ? putback
+      ? 0.166
+      : 0.197
     : free
       ? 0.69
       : isDunk(style)
@@ -114,6 +126,7 @@ function gather(s: Court, p: P, c: Control, ai: boolean, oop: boolean): Gather {
           : style === 'floater'
             ? 0.52
             : 0.61 +
+              releaseTempo +
               (84 - rating.shooting) * 0.0016 +
               (style === 'fadeaway' ? 0.07 : style === 'pullUp' ? 0.028 : 0) -
               (ready ? 0.064 : 0);
@@ -130,6 +143,10 @@ function gather(s: Court, p: P, c: Control, ai: boolean, oop: boolean): Gather {
     id: p.id,
     style,
     ideal,
+    putback,
+    oop,
+    startRise,
+    startBall: { ...s.ball.position },
     peak,
     start: { ...a },
     speed,
@@ -143,6 +160,7 @@ function gather(s: Court, p: P, c: Control, ai: boolean, oop: boolean): Gather {
 export function shot(s: Court, p: P, c: Control, ai: boolean, oop = false) {
   const r = s.simulation;
   const g = (r.gather ??= gather(s, p, c, ai, oop));
+  s.playGuide = undefined;
   const free = !!s.freeThrow,
     finishing = isFinish(g.style),
     dunk = isDunk(g.style);
@@ -162,13 +180,19 @@ export function shot(s: Court, p: P, c: Control, ai: boolean, oop = false) {
     0.011,
     0.11,
   );
-  if (!c.shoot && g.auto === undefined && g.elapsed < 0.203)
+  if (!c.shoot && g.auto === undefined && g.elapsed < 0.203) {
+    g.assisted = true;
     g.auto = g.ideal - (dunk ? 0.064 : finishing ? 0.084 : 0.074);
+  }
   const release = g.auto !== undefined ? g.elapsed + dt * 0.5 >= g.auto : !c.shoot;
   const maxCharge = g.ideal + 0.29;
   if (!release && g.elapsed < maxCharge) g.elapsed += dt;
   const t = limit(g.elapsed / g.ideal);
-  g.jump = g.peak * Math.sin((limit((t - 0.33) / 0.67) * Math.PI) / 2);
+  const rise = g.oop ? limit(t * 1.23) : limit((t - 0.33) / 0.67);
+  const descent = limit((g.elapsed - g.ideal) / 0.34);
+  g.jump =
+    ((g.startRise ?? 0) * (1 - rise) + g.peak * Math.sin(rise * Math.PI * 0.5)) * (1 - descent * descent);
+  if (g.oop) body(s, p).jump = -100;
   p.pose = 'shoot';
   p.action = { ...p.action, jumpHeight: g.jump, gatherPhase: t, shotStyle: g.style };
   if (finishing && dist(p.position, rim) < 0.6) g.bank = false;
@@ -186,6 +210,11 @@ export function shot(s: Court, p: P, c: Control, ai: boolean, oop = false) {
     };
     return;
   }
+  // A blocked lane can force a dunk gather into an extended layup.
+  if (dunk && (dist(p.position, rim) > 1.14 || g.jump < 0.5)) {
+    g.style = 'layup';
+    g.oop = false;
+  }
   const err = g.elapsed - g.ideal;
   const green = Math.abs(err) <= greenWindow && amount < 0.77 && range < 9.62;
   const timing = green
@@ -202,14 +231,19 @@ export function shot(s: Court, p: P, c: Control, ai: boolean, oop = false) {
     from = add(p.position, fwd, Math.min(0.38, dist(p.position, rim) * 0.6));
   const gatherY = p.profile.height * 1.09 + g.jump;
   const start = { ...from, y: gatherY };
+  if (t > 0.75 && !isDunk(g.style)) {
+    start.x = s.ball.position.x;
+    start.z = s.ball.position.z;
+    start.y = s.ball.position.y;
+  }
   // Keep the rising ball clear of the underside of the hoop on close finishes.
-  if (!dunk && dist(start, rim) < 0.64) {
+  if (!isDunk(g.style) && dist(start, rim) < 0.64) {
     const away = dist(p.position, rim) > 0.02 ? unit(sub(p.position, rim)) : v(-dir);
     const offset = unit(v(Math.min(-0.18, away.x * dir) * dir, away.z), 0.64);
     start.x = rim.x + offset.x;
     start.z = offset.z;
   }
-  if (dunk && dist(p.position, rim) < 1.15) {
+  if (isDunk(g.style)) {
     start.x = rim.x - dir * 0.085;
     start.z = 0;
     start.y = Math.max(3.34, gatherY);
@@ -256,11 +290,14 @@ export function shot(s: Court, p: P, c: Control, ai: boolean, oop = false) {
   // Unfold a bank across the backboard plane, accounting for energy loss.
   if (bank) target.x = dir * (12.9 + (12.9 - dir * target.x) / 0.72);
   const span = dist(start, target);
-  const flight = dunk
+  const flight = isDunk(g.style)
     ? 0.145
     : Math.max(0.57, Math.sqrt((Math.max(0, H - start.y + span * 0.69 + 0.19) * 2) / gravity) + 0.045) +
       (g.style === 'floater' ? 0.16 : 0);
-  const vel = { ...unit(sub(target, start), span / flight), y: (H - start.y) / flight + (gravity * flight) / 2 };
+  const vel = {
+    ...unit(sub(target, start), span / flight),
+    y: (H - start.y) / flight + (gravity * flight) / 2,
+  };
   const b = body(s, p);
   const contact =
     !!def &&
@@ -269,7 +306,15 @@ export function shot(s: Court, p: P, c: Control, ai: boolean, oop = false) {
     s.tick - body(s, def).jump < 31 &&
     random(s) < (finishing ? 0.17 : 0.069) * amount;
   if (contact) foul(s, def!, 'Shooting foul');
-  const detail = free ? 'Free throw' : oop || (dunk && g.ideal < 0.3) ? 'Alley-oop' : names[g.style];
+  const detail = free
+    ? 'Free throw'
+    : g.putback
+      ? isDunk(g.style)
+        ? 'Putback dunk'
+        : 'Putback'
+      : g.oop
+        ? 'Alley-oop'
+        : names[g.style];
   log(s, 'shot', p, detail, points, g.start);
   s.shotFeedback = {
     playerId: p.id,
@@ -279,6 +324,9 @@ export function shot(s: Court, p: P, c: Control, ai: boolean, oop = false) {
     timing,
     contest: level,
     contestPct: Math.round(amount * 100),
+    releaseMs: Math.round(err * 1000),
+    assisted: g.assisted,
+    distance: range,
     grade: Math.round(limit(1 - Math.abs(err) * 2 - amount * 0.4) * 100),
     greenWindow,
     rhythm: g.catchReady,
@@ -316,8 +364,11 @@ function result(s: Court, f: Attempt, p: P, made: boolean) {
     s.score[p.side] += f.points;
     log(s, 'score', p, f.free ? 'Free throw' : isDunk(f.style) ? 'Dunk' : f.points + ' points', f.points);
     if (!f.free) b.streak++;
+    if (isDunk(f.style)) b.dunk = s.tick;
+    if (f.points === 3) b.three = s.tick;
     const passer = find(s, r.lastPass?.id);
-    if (!f.free && passer && passer !== p && r.lastPass && s.tick - r.lastPass.tick < 217) log(s, 'assist', passer);
+    if (!f.free && passer && passer !== p && r.lastPass && s.tick - r.lastPass.tick < 217)
+      log(s, 'assist', passer);
     s.ball.velocity = { x: 0, y: -3.95, z: 0 };
     if (s.config.mode === 'blacktop' && s.score[p.side] >= (s.config.targetScore ?? 11)) {
       s.phase = 'final';
@@ -349,7 +400,13 @@ function result(s: Court, f: Attempt, p: P, made: boolean) {
   } else {
     if (f.rim || f.free) s.shotClock = 14;
     s.ball.kind = 'loose';
-    r.flight = { kind: 'loose', age: 0, from: p.id, rebound: true, touched: f.block ? other(p.side) : p.side };
+    r.flight = {
+      kind: 'loose',
+      age: 0,
+      from: p.id,
+      rebound: true,
+      touched: f.block ? other(p.side) : p.side,
+    };
   }
 }
 export function flightStep(s: Court, f: Attempt) {
@@ -363,7 +420,7 @@ export function flightStep(s: Court, f: Attempt) {
       if (q.side === shooter.side || s.tick - body(s, q).jump > 30) continue;
       const reach = q.profile.height * 1.136 + (q.action?.jumpHeight ?? 0);
       const hand = add(q.position, unit(sub(shooter.position, q.position)), 0.27);
-      if (a.y < reach && dist(a, hand) < 0.255 && a.y > 1.91 && u.y > 0 && s.tick - body(s, q).jump > 9) {
+      if (a.y < reach && dist(a, hand) < 0.238 && a.y > 1.91 && u.y > 0 && s.tick - body(s, q).jump > 9) {
         f.block = q.id;
         log(s, 'block', q, 'Blocked shot');
         flash(s, 'Block', 'blue', q.id);
@@ -385,6 +442,7 @@ export function flightStep(s: Court, f: Attempt) {
     u.y -= gravity * step;
     if (x * dir < 12.9 && a.x * dir >= 12.9 && a.y > 2.96 && a.y < 4.14 && Math.abs(a.z) < 1.02) {
       a.x = dir * 12.9;
+      s.rimHit = { tick: s.tick, speed: Math.abs(u.x), board: true };
       u.x *= -0.72;
     }
     const dx = a.x - rim.x,
@@ -409,6 +467,7 @@ export function flightStep(s: Court, f: Attempt) {
         u.x = (u.x - 1.54 * speed * nx) * 0.82;
         u.z = (u.z - 1.54 * speed * nz) * 0.82;
         u.y = (u.y - 1.54 * speed * ny) * 0.85;
+        if (!f.rim || -speed > 1.1) s.rimHit = { tick: s.tick, speed: -speed, board: false };
         f.rim = true;
       }
     }

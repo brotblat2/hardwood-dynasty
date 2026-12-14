@@ -4,11 +4,12 @@
 
 The browser match, menu preview and private-room server all start `createLiveGame` from `packages/live/index.ts`. The engine takes human inputs only. It computes the remaining assignments and actions internally. The existing roster, control remapping, rendering interfaces and event ledger remain shared.
 
+- `playbook.ts` resolves called cuts, pick timing, rotations and individual CPU moves. `playGuide` and player assignments are presentation hints shared with the browser.
 - `reads.ts` assigns matchups, routes, pick coverage, help and recovery, and CPU shot selection.
 - `footwork.ts` integrates player movement, resolves contact, and positions the ball through dribbles and gathers.
 - `ball.ts` handles pass targets, deflections, live passes and loose balls. `shots.ts` calculates shot timing, launch, collisions, blocking and scoring.
 - `state.ts` and `index.ts` own the serializable state, seeded randomness, substitutions, restarts, free throws, and game clocks. New saves resume mid-flight. Legacy suspended games retain their rosters, scores, clocks and events. A legacy flight restarts with possession at the top of the key.
-- `Replay.tsx` stores the last 420 presentation frames locally and reads them without stepping the game. The room protocol still strips private simulation state.
+- `Replay.tsx` stores the last 420 presentation frames locally and reads them without stepping the game. The room protocol still strips private simulation state. The local reel in `highlights.ts` retains up to five short clips by reusing the presentation frames. It never steps the engine or duplicates game events.
 - `tests/live.test.ts` exercises the new runtime. Earlier engine and coach packages remain for independent regression tests and shared input and interpolation helpers.
 
 ## Runtime structure

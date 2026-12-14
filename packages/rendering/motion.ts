@@ -1,5 +1,6 @@
 import type { GameEvent, GamePlayer, GameState, Vec3 } from '../contracts/index.ts';
 import { TICK_RATE } from '../contracts/index.ts';
+import { makeFootPlant, receivePass } from './plant.ts';
 import { MathUtils } from 'three';
 
 const { clamp, lerp } = MathUtils;
@@ -23,6 +24,8 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
   const scale = stature / 2.02;
   const arms = [jointChain(), jointChain()];
   const legs = [jointChain(), jointChain()];
+  const plantFeet=[makeFootPlant(),makeFootPlant()];
+  let celebrate=0;
   const pose = { arms, legs, facing: 0, rise: 0, crouch: 0, tilt: 0, roll: 0, twist: 0 };
   let stride = (hash % 79) * 0.08;
   let lastTick = -1;
@@ -51,13 +54,17 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
   let brake=0;
 
   return function animate(player: GamePlayer, tick: number, held: Vec3 | undefined, charge: number, event: GameEvent | undefined) {
-    const reset = tick < lastTick || lastTick < 0;
+    const reset = tick < lastTick || lastTick < 0 || tick-lastTick>10;
     const dt = reset ? 1 / TICK_RATE : clamp((tick - lastTick) / TICK_RATE, 0, 0.12);
     const fast = reset ? 1 : 1 - Math.exp(-dt * 16);
     const soft = reset ? 1 : 1 - Math.exp(-dt * 10);
     const contesting = player.pose === 'contest';
     const action = player.action;
     if (reset) {
+      celebrate=0;
+      speed=0;forwardLoad=0;sideLoad=0;brake=0;
+      gather=0;dribble=0;screen=0;contest=0;slide=0;pumpFake=0;stealSwipe=0;
+      stride=(hash%79)*.08;
       lastContest = -1;
       wasContesting = false;
       smoothFacing = player.facing;
@@ -99,6 +106,7 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
       brake=lerp(brake,clamp(-localForward*direction/32,0,1),fast);
     }
     stride += dt * Math.PI * (1.58 + speed * 0.54);
+    celebrate=lerp(celebrate,Number(action?.celebrate==='three'),fast);
     screen = lerp(screen, Number(player.pose === 'screen'), fast);
     contest = lerp(contest, Number(contesting), fast);
     gather = lerp(gather, charge > 0 ? 0.48 + clamp(charge / 0.68, 0, 1) * 0.48 : 0, fast);
@@ -187,12 +195,12 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
     const gPhase = action?.gatherPhase ?? (charge > 0 ? clamp(charge / 0.62, 0, 1) : 0);
     const euroWeave = euroShot ? Math.sin(gPhase * Math.PI * 2) * 0.24 : 0;
     const gatherDip = charge > 0 ? clamp(1 - Math.max(0, charge - 0.22) / 0.16, 0, 1) : 0;
-    const crouch = .036 + brake*.103 + Math.abs(sideLoad)*.045 + movement * 0.105 + screen * 0.12 + gather * (1 - shot) * gatherDip * 0.14 +
+    const crouch = .036 + (action?.landing??0)*.17+(action?.burst??0)*.09+brake*.103 + Math.abs(sideLoad)*.045 + movement * 0.105 + screen * 0.12 + gather * (1 - shot) * gatherDip * 0.14 +
       slide * 0.10 + intenseD * 0.15 + boxOut * 0.18 + bodyUp * 0.12 + postUp * 0.16 + pumpFake * 0.14 +
       tripleThreat * 0.13 + deadDribble * 0.07 + stumble * 0.18 + moveCrouch + Math.abs(dribbleGroove) * 0.03 * dribble;
     pose.rise = jump + moveRise + (0.008 + (1 - Math.cos(stride * 2)) * 0.023) * run;
     pose.crouch = crouch;
-    pose.tilt = .045 + forwardLoad*.148 + run * 0.17 + screen * 0.12 + boxOut * 0.14 + gather * 0.08 + stealSwipe * 0.28 +
+    pose.tilt = .045 + (action?.burst??0)*.16+forwardLoad*.148 + run * 0.17 + screen * 0.12 + boxOut * 0.14 + gather * 0.08 + stealSwipe * 0.28 +
       bodyUp * 0.18 + intenseD * 0.10 + postUp * 0.22 + flyBy * 0.42 + (dunk ? activeShot * 0.24 : 0) -
       (fadeOrStepBack ? activeShot * 0.36 : 0) + moveTilt + stumble * Math.cos(tick * 0.42) * 0.18;
     pose.roll = -sideLoad*.13 - lateral * run * 0.11 + Math.sin(stride) * run * 0.035 + moveRoll + euroWeave + dribbleGroove * 0.045 * dribble + stumble * Math.sin(tick * 0.55) * 0.34;
@@ -226,6 +234,15 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
         swing * direction * (1 - Math.abs(lateral) * 0.54) - jump * (sign === 1 ? -0.2 : 0.46) + scissor + fadeLeg + flyLegZ);
       leg.pitch = -Math.cos(step) * run * 0.34 + jump * 0.27;
 
+      // Match plant and drive knees to the hand doing the finish.
+      if(highFinish&&activeShot>0){
+        const same=sign===(action?.ballHand??1);
+        const tuck=activeShot*jump;
+        leg.end.z+=tuck*(same?.45:-.3);
+        leg.end.y+=tuck*(same?.28:.11);
+        leg.pitch+=tuck*(same?.2:.6);
+      }
+      plantFeet[i](leg,player.position,pose.facing,scale,step,run,jump,reset||!!dm);
       const arm = arms[i];
       const shoulder = sign * 0.231 * thickness;
       change(arm.start, shoulder, 1.612 - crouch, (1.612 - 1.29) * pose.tilt - shoulder * pose.twist);
@@ -338,13 +355,14 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
         blend(arm.joint, sign * 0.196, 1.40 - crouch, 0.34, passing);
         blend(arm.end, sign * 0.135, 1.47 - crouch, 0.65, passing);
       }
-      const hookOffset = hookShot && i === 1 ? 0.28 : 0;
-      const offArmShield = hookShot && i === 0 ? -0.18 : 0;
+      const dominant=sign===(action?.ballHand??1);
+      const hookOffset = hookShot && dominant ? .28*sign : 0;
+      const offArmShield = hookShot && !dominant ? sign*.18 : 0;
       const endY = highFinish
-        ? (i === 1 ? (dunk ? 2.38 : floaterShot ? 2.28 : 2.26) : 1.56)
-        : (i === 1 ? 2.15 : 1.99);
+        ? (dominant ? (dunk ? 2.38 : floaterShot ? 2.28 : 2.26) : 1.56)
+        : (dominant ? 2.21 : 1.97);
       const endZ = dunk ? 0.34 : 0.22 + Math.min(age, 0.4) * 0.43;
-      blend(arm.joint, sign * (highFinish ? 0.32 : 0.217) + hookOffset + offArmShield, i === 0 && highFinish ? 1.5 : 1.875, 0.2, shot);
+      blend(arm.joint, sign * (highFinish ? 0.32 : 0.217) + hookOffset + offArmShield, !dominant && highFinish ? 1.5 : 1.875, 0.2, shot);
       blend(arm.end, sign * (highFinish ? 0.31 : 0.131) + hookOffset + offArmShield, endY, endZ, shot);
       if (postUp > 0.02) {
         if (i === 0) {
@@ -374,7 +392,22 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
         blend(arm.end,lateral+sign*.086,targetHeight-.074,depth-.05,amount);
         blend(arm.joint,sign*.255+lateral*.37,targetHeight-.326,depth*.78,amount*.66);
       }
-      arm.pitch = -shot * 0.84 - passing * 0.86;
+      if(action?.receive){
+        const d=Math.hypot(player.position.x-action.receive.x,player.position.z-action.receive.z);
+        receivePass(arm,player.position,action.receive,scale,pose.facing,pose.rise,sign,clamp(1.86-d,0,1),armScale);
+      }else if(held && action?.catchPhase!=null && !charge){
+        receivePass(arm,player.position,held,scale,pose.facing,pose.rise,sign,1-action.catchPhase**2,armScale);
+      }
+      if(celebrate>.01&&dominant){
+        blend(arm.joint,sign*.41,1.78,.09,celebrate);
+        blend(arm.end,sign*.49,2.09,.18,celebrate);
+      }
+      if(action?.celebrate==='dunk'){
+        const punch=clamp((age-.12)*3.8,0,1);
+        blend(arm.joint,sign*.37,1.33,-.03,punch);
+        blend(arm.end,sign*.26,1.01,.17,punch);
+      }
+      arm.pitch = -shot * (dominant?1.14:.4) - passing * 0.86;
     }
     return pose;
   };

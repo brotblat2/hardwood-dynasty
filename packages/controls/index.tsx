@@ -70,6 +70,7 @@ export function useControls({ enabled = true, bindings = DEFAULT_KEYBOARD_BINDIN
 
 const TOUCH_BUTTONS = [
   { action: 'iconPass', label: 'Icons', accessibleLabel: 'Toggle icon passing' },
+  { action: 'callCut', label: 'Cut', accessibleLabel: 'Call a cut' },
   { action: 'screen', label: 'Screen', accessibleLabel: 'Set a screen' },
   { action: 'pumpFake', label: 'Fake', accessibleLabel: 'Pump fake' },
   { action: 'bouncePass', label: 'Bounce', accessibleLabel: 'Bounce pass' },
@@ -93,26 +94,34 @@ const VIRTUAL_POINTER = -1;
 const STILL = { x: 0, z: 0 };
 
 type Button = (typeof TOUCH_BUTTONS)[number] | typeof SPRINT_BUTTON;
-export type TouchContext = 'offense' | 'offball' | 'defense' | 'loose' | 'freeThrow';
+export type TouchContext = 'offense' | 'catch' | 'gym' | 'offball' | 'defense' | 'loose' | 'freeThrow';
 const MAIN_ACTIONS: Record<TouchContext, readonly TouchAction[]> = {
   offense: ['dribble', 'pass', 'shoot'],
+  gym: ['dribble','shoot'],
+  catch: ['pass','shoot'],
   offball: ['pass'],
   defense: ['switchPlayer', 'steal', 'contest'],
   loose: ['switchPlayer', 'contest'],
   freeThrow: ['shoot'],
 };
 const EXTRA_ACTIONS: Record<TouchContext, readonly TouchAction[]> = {
-  offense: ['iconPass', 'screen', 'pumpFake', 'bouncePass', 'lobPass', 'flashyPass', 'intenseD'],
-  offball: ['screen'],
-  defense: ['intenseD', 'handsUp'],
-  loose: ['intenseD'],
+  offense: ['iconPass','bouncePass','flashyPass','intenseD'],
+  gym: ['intenseD'],
+  catch: [],
+  offball: [],
+  defense: [],
+  loose: [],
   freeThrow: [],
 };
-const CORE_ACTIONS = new Set(Object.values(MAIN_ACTIONS).flat());
+const QUICK:Record<TouchContext,readonly TouchAction[]>={
+  offense:['callCut','screen','pumpFake','lobPass'],
+  gym:['pumpFake'],catch:[],offball:['screen'],defense:['intenseD','handsUp'],loose:['intenseD'],freeThrow:[]
+};
+const CORE_ACTIONS = new Set([...Object.values(MAIN_ACTIONS).flat(),...Object.values(QUICK).flat()]);
 type TouchControlsProps = {
   touch: TouchInput; visible?: boolean; context: TouchContext;
   charge?: number; shotMeter?: ShotMeterState | null; iconPassActive?: boolean;
-  playerLocked?: boolean; tactics?: ReactNode;
+  playerLocked?: boolean; tactics?: ReactNode; pickSet?: boolean;
 };
 
 type Point = { x: number; y: number };
@@ -125,7 +134,7 @@ function getSwipeDirection(origin: Point, end: Point): Vec2 | undefined {
   return distance >= PASS_SWIPE_THRESHOLD ? { x: dx / distance, z: dz / distance } : undefined;
 }
 
-export function TouchControls({ touch, visible, context, charge = 0, shotMeter, iconPassActive, playerLocked, tactics }: TouchControlsProps) {
+export function TouchControls({ touch, visible, context, charge = 0, shotMeter, iconPassActive, playerLocked, tactics,pickSet }: TouchControlsProps) {
   const [expanded, setExpanded] = useState(false);
   const [stick, setStick] = useState(STILL);
   const [stickOrigin, setStickOrigin] = useState<Point | null>(null);
@@ -225,16 +234,18 @@ export function TouchControls({ touch, visible, context, charge = 0, shotMeter, 
   };
   const renderButton = ({ action, label, accessibleLabel }: Button, visibleActions: readonly TouchAction[]) => {
     const pressed = pressedActions.includes(action) || (action === 'sprint' && sprinting) || (action === 'iconPass' && !!iconPassActive);
-    const displayLabel = context === 'offense' && action === 'screen' ? 'Pick'
+    const displayLabel = context === 'offense' && action === 'screen' ? (pickSet?'Slip':'Pick')
+      : context==='catch' && action==='pass'?'Swing'
+      : context==='catch' && action==='shoot'?'Shoot'
       : context === 'offball' && action === 'pass' ? 'Call Pass'
-      : context === 'offense' && action === 'intenseD' ? 'Post Up'
+      : (context === 'offense'||context==='gym') && action === 'intenseD' ? 'Post Up'
       : context === 'defense' && action === 'contest' ? 'Block'
       : context === 'loose' && action === 'contest' ? 'Rebound'
       : context === 'loose' && action === 'intenseD' ? 'Box Out'
       : label;
     const isShoot = action === 'shoot';
     const isPass = action === 'pass';
-    const isSwipePass = isPass && context === 'offense';
+    const isSwipePass = isPass && (context === 'offense'||context==='catch');
     const progress = shotMeter?.progress ?? charge;
     const maxC = shotMeter?.maxCharge ?? 1.2;
     const ideal = shotMeter?.ideal ?? 0.62;
@@ -347,8 +358,11 @@ export function TouchControls({ touch, visible, context, charge = 0, shotMeter, 
         </div>
       </div>
       <div className="hd-touch-controls__action-area">
+        <div className="hd-quick">
+          {TOUCH_BUTTONS.filter(({action})=>Object.values(QUICK).some(list=>list.includes(action))).map(button=>renderButton(button,QUICK[context]))}
         {context !== 'freeThrow' && <button type="button" className="hd-touch-controls__more"
           aria-expanded={expanded} onClick={toggleExtras}>{expanded ? 'Less' : 'More'}</button>}
+        </div>
         {expanded && <div hidden={context === 'freeThrow'} className="hd-touch-controls__extras" role="group" aria-label="More controls">
           {TOUCH_BUTTONS.filter(({ action }) => !CORE_ACTIONS.has(action))
             .map(button => renderButton(button, EXTRA_ACTIONS[context]))}
@@ -356,7 +370,7 @@ export function TouchControls({ touch, visible, context, charge = 0, shotMeter, 
           {tactics}
         </div>}
         <div className="hd-touch-controls__actions">
-          {TOUCH_BUTTONS.filter(({ action }) => CORE_ACTIONS.has(action))
+          {TOUCH_BUTTONS.filter(({ action }) => Object.values(MAIN_ACTIONS).some(list=>list.includes(action)))
             .map(button => renderButton(button, MAIN_ACTIONS[context]))}
         </div>
       </div>

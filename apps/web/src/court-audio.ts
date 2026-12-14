@@ -15,7 +15,35 @@ export function createCourtAudio() {
   let lastMoveKey = '';
   let lastClampTick = -Infinity;
   let velocity: { x: number; z: number } | undefined;
-  let inFlight = false;
+  let lastContact=-100;
+  let crowdGain:GainNode|undefined;
+  let crowdPeak=0;
+  let lastUpdate=-1;
+  function hush(){
+    if(context&&crowdGain)crowdGain.gain.setTargetAtTime(0,context.currentTime,.055);
+  }
+  function ambience(state:GameState){
+    if(!context||!noise||state.config.mode!=='regulation')return;
+    if(!crowdGain){
+      crowdGain=context.createGain();crowdGain.gain.value=0;crowdGain.connect(context.destination);
+      // Different playback rates keep the two sides of the arena from
+      // looping in unison. Leave the middle open for court sounds.
+      for(const side of [-1,1]){
+        const murmur=context.createBufferSource(), seats=context.createBiquadFilter();
+        murmur.buffer=noise;murmur.loop=true;murmur.playbackRate.value=.53+side*.057;
+        seats.type='bandpass';seats.frequency.value=450+side*102;seats.Q.value=1.15;
+        const pan=context.createStereoPanner();pan.pan.value=.64*side;
+        murmur.connect(seats).connect(pan).connect(crowdGain);murmur.start();
+      }
+    }
+    const tight=Math.abs(state.score[0]-state.score[1])<=4;
+    const late=tight&&state.clock<20&&state.period>=(state.config.periods??4);
+    const anticipation=state.ball.kind==='shot'?(late?.053:.016):0;
+    crowdPeak*=Math.exp(-Math.max(0,state.tick-lastUpdate)/63);
+    lastUpdate=state.tick;
+    const gain=.019+anticipation+crowdPeak+(late?.022:0);
+    crowdGain.gain.setTargetAtTime(gain,context.currentTime,.1);
+  }
   let dunkPending = false;
 
   function start() {
@@ -220,20 +248,31 @@ export function createCourtAudio() {
     if (state.tick === priorTick) return;
     if (priorTick < 0 || state.tick < priorTick || state.events.length < events) events = state.events.length;
     priorTick = state.tick;
+    const hit=state.rimHit;
+    if(hit&&hit.tick!==lastContact&&state.tick-hit.tick<6){
+      lastContact=hit.tick;
+      const level=Math.min(.69,hit.speed*.095);
+      play(hit.board?'clamp':'rim',level);
+    }
     for (; events < state.events.length; events++) {
       const event = state.events[events];
-      if (event.type === 'shot') dunkPending = !!event.detail?.startsWith('Dunk') || !!event.detail?.startsWith('Contact dunk') || !!event.detail?.startsWith('Alley-oop');
+      if (event.type === 'shot') dunkPending = /dunk|alley-oop/i.test(event.detail??'');
       if (event.type === 'pass') play('passSnap', event.detail === 'flashy' ? 0.72 : 0.45);
       if (event.type === 'score') {
         if (dunkPending) { play('dunk'); dunkPending = false; }
         play('net');
-        play('crowd');
+        if(state.config.mode==='regulation'){
+          const close=Math.abs(state.score[0]-state.score[1])<=3;
+          const home=event.side===0;
+          crowdPeak=(home?.088:.037)+(close?.041:0)+(event.points===3?.045:0)+(event.detail==='Dunk'?.064:0);
+          play('crowd',home?1:.45);
+        }
       }
       if (event.type === 'miss') {
         dunkPending = false;
-        if (inFlight) play('rim', 0.48);
+
       }
-      if (event.type === 'block') { dunkPending = false; play('block'); }
+      if (event.type === 'block') { dunkPending = false; play('block'); crowdPeak=.118; }
       if (event.type === 'period' || (event.type === 'turnover' && event.detail === 'Shot clock violation')) play('buzzer');
       if (event.type === 'foul' || event.type === 'timeout') play('whistle');
     }
@@ -243,12 +282,12 @@ export function createCourtAudio() {
     }
     if (state.callout && state.callout.tick !== lastCalloutTick) {
       lastCalloutTick = state.callout.tick;
-      if (state.callout.text === 'ANKLE BREAKER!') play('ankleBreaker');
+      if (state.callout.text === 'Wrong foot') play('ankleBreaker');
       else if (state.callout.text === 'CLAMPED!') play('clamp');
-      else if (state.callout.text === 'FLY-BY!') play('flyBy');
+      else if (state.callout.text === 'Fly-by') play('flyBy');
       else if (state.callout.text === 'ALLEY-OOP!') play('crowd', 0.65);
       else if (
-        state.callout.text === 'DEFLECTED!' ||
+        state.callout.text === 'Deflection' ||
         state.callout.text === 'TIPPED!' ||
         state.callout.text === 'BUMP LOOSE!' ||
         state.callout.text === 'POKE LOOSE!'
@@ -266,7 +305,7 @@ export function createCourtAudio() {
       play('clamp', 0.8);
       lastClampTick = state.tick;
     }
-    inFlight = state.ball.kind === 'shot';
+    ambience(state);
     const low = state.ball.position.y < 0.26;
     if (low && !floorBall && state.tick - lastBounce > 9) {
       play('bounce', state.ball.kind === 'loose' ? 0.79 : 1);
@@ -281,5 +320,5 @@ export function createCourtAudio() {
     }
     velocity = current ? { ...current } : undefined;
   }
-  return { start, update, dispose() { if (context) void context.close().catch(() => undefined); } };
+  return { start, update,hush, dispose() { if (context) void context.close().catch(() => undefined); } };
 }

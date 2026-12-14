@@ -20,6 +20,7 @@ import {
   unit,
   v,
 } from './state.ts';
+import { createSpace, helpSpot, rotate, runActions, screenRoute } from './playbook.ts';
 import type { Court, Inputs, P } from './state.ts';
 
 function go(p: P, target: Vec2, fast = false): Control {
@@ -50,7 +51,8 @@ function align(s: Court, off: P[], def: P[], handler: P) {
   const r = s.simulation,
     dir = sign(s);
   const free = [0, 1, 2, 3];
-  for (const p of off) if (p !== handler && r.spots[p.id] != null) free.splice(free.indexOf(r.spots[p.id]), 1);
+  for (const p of off)
+    if (p !== handler && r.spots[p.id] != null) free.splice(free.indexOf(r.spots[p.id]), 1);
   delete r.spots[handler.id];
   for (const p of off)
     if (p !== handler && r.spots[p.id] == null) {
@@ -75,14 +77,16 @@ function actions(s: Court, off: P[], def: P[], h: P, users: Inputs) {
     age = s.tick - r.created;
   const set = s.offensePlay?.[h.side] ?? 'motion';
   const others = off.filter((p) => p !== h && !users[p.id]);
-  const request = users[h.id]?.callScreen;
+  const request = users[h.id]?.callScreen && !body(s, h).prev.callScreen;
   if (r.pick && (s.tick - r.pick.born > 315 || (r.pick.set && s.tick - r.pick.set > 160))) r.pick = undefined;
   if (r.cut && s.tick - r.cut.start > 144) r.cut = undefined;
+  if (r.clear || r.gather) return;
   if (
     !r.pick &&
     others.length &&
     (request ||
-      ((set === 'pickAndRoll' || (!users[h.id] && set === 'motion' && r.play % 2 === 0)) &&
+      (!r.cut?.called &&
+        (set === 'pickAndRoll' || (!users[h.id] && set === 'motion' && r.play % 2 === 0)) &&
         age > 18 &&
         age < 185 &&
         dir * h.position.x > 1))
@@ -91,7 +95,9 @@ function actions(s: Court, off: P[], def: P[], h: P, users: Inputs) {
     const on = def.find((p) => r.mark[p.id] === h.id);
     const side = Math.abs(h.position.z) > 2 ? -Math.sign(h.position.z) : r.play % 2 ? 1 : -1;
     const ref =
-      on && dist(on.position, h.position) < 2.65 ? on.position : add(h.position, unit(sub(rim, h.position)), 1.35);
+      on && dist(on.position, h.position) < 2.65
+        ? on.position
+        : add(h.position, unit(sub(rim, h.position)), 1.35);
     r.pick = {
       id: q.id,
       at: bounds(s, add(ref, v(0.08 * dir, side * 0.69))),
@@ -142,6 +148,7 @@ function route(s: Court, p: P, h: P): Control {
     x = Math.min(x, deep + (corner ? 9.6 : 5.4));
     z = corner ? 3.55 : 6.22;
   }
+  if (r.cut?.called && r.cut.to && r.cut.id === p.id) return go(p, r.cut.to, true);
   if (r.pick?.id === p.id) {
     const pick = r.pick;
     if (!pick.set && dist(p.position, pick.at) < 0.34) {
@@ -149,20 +156,22 @@ function route(s: Court, p: P, h: P): Control {
       if (pick.user) flash(s, 'Screen set', 'green', p.id);
     }
     if (!pick.set) return go(p, pick.at, true);
-    if (s.tick - pick.set < 53) return { move: v(), screen: true };
-    if (s.screenMode?.[p.side] === 'fade') return go(p, v(dir * 5.25, -pick.dir * 3.94), true);
-    return go(p, add(rim, v(-dir * 0.83, -pick.dir * 1.15)), true);
+    if (!pick.release) return { move: v(), screen: true };
+    return go(p, screenRoute(s, pick), true);
   }
   if (r.cut?.id === p.id) {
     const elapsed = s.tick - r.cut.start;
     if (elapsed < 94) return go(p, v(dir * 11.5, side * (set === 'floppy' ? -0.58 : 0.57)), true);
     if (set === 'floppy') return go(p, v(dir * 10.65, -side * 6.98), true);
   }
+  // Clear the lane for a roll or a drive. A big leaves the dunker spot
+  // when a cutter is already occupying the paint.
+  if (corner && (r.cut?.called || r.pick?.release || deep > 8.5)) z = 6.95;
   if (deep > 7 && h.position.z * side > 0) {
     if (!corner) {
       x = 4.5;
       z = 3.1;
-    } else if (Math.abs(h.position.z) > 4.4) {
+    } else if (Math.abs(h.position.z) > 4.4 && !r.cut?.called && !r.pick?.release) {
       x = 12;
       z = 1.75;
     }
@@ -193,16 +202,51 @@ function decide(s: Court, h: P, off: P[], def: P[], users: Inputs): Control {
   if (r.clear) return go(h, v(dir * 4.15, a.z * 0.7), true);
   const set = s.offensePlay?.[h.side];
   const clock = Math.min(s.shotClock, s.config.mode === 'blacktop' ? 24 : s.clock);
-  if (clock < 0.78 || (d < 1.92 && held > 5)) return { move: unit(sub(rim, a)), shoot: true, sprint: d < 2.25 };
+  if (clock < 0.78) return { move: unit(sub(rim, a)), shoot: true, sprint: d < 2.25 };
   const call = off.find((q) => q !== h && users[q.id]?.callPass);
   if (call && held > 4) return { move: v(), pass: true, targetId: call.id };
-  if (dir * a.x < 0.5) return go(h, v(dir * 4.9, (r.play % 2 ? 1 : -1) * 1.9), true);
+  if (dir * a.x < 0.5) {
+    // Reward a runner who beats the defense downcourt.
+    if (held > 11 && held % 9 === 0) {
+      const runner = off.find(
+        (q) =>
+          q !== h &&
+          dir * (q.position.x - a.x) > 4.2 &&
+          dist(a, q.position) < 13.5 &&
+          space(q.position, def) > 2.55 &&
+          lane(a, q.position, def) > 0.9 &&
+          dot(q.velocity, unit(sub(rim, q.position))) > 3.2,
+      );
+      if (runner) return { move: v(), pass: true, targetId: runner.id };
+    }
+    return go(h, v(dir * 4.9, (r.play % 2 ? 1 : -1) * 1.9), true);
+  }
   const three = outside(a, rim);
+  const late = s.period >= (s.config.periods ?? 4) && s.config.mode === 'regulation';
+  const margin = s.score[h.side] - s.score[other(h.side)];
+  const needThree = late && margin <= -3 && s.clock < 7.5;
+  if (late && margin > 0 && s.clock < s.shotClock && s.clock < 6.5 && gap > 1)
+    return go(h, v(dir * 4.6, limit(a.z, -3, 3)));
+  if (needThree && !three && clock > 1.65) {
+    const shooter = off
+      .filter(
+        (q) =>
+          q !== h &&
+          outside(q.position, rim) &&
+          dist(q.position, rim) < 8.65 &&
+          lane(a, q.position, def) > 0.52,
+      )
+      .sort((a, b) => b.profile.ratings.shooting - a.profile.ratings.shooting)[0];
+    if (shooter && held > 7) return { move: v(), pass: true, targetId: shooter.id };
+    return go(h, add(rim, unit(sub(a, rim), 7.55)), true);
+  }
+  if (d < 1.92 && held > 5) return { move: unit(sub(rim, a)), shoot: true, sprint: d < 2.25 };
   const ready = held > Math.max(9, 21 - 2 * level);
   if (
     ready &&
     d < 8.05 &&
-    ((gap > 1.59 && (!three || rating.shooting >= 67)) ||
+    ((needThree && three) ||
+      (gap > 1.59 && (!three || rating.shooting >= 67)) ||
       (gap > 1.21 && r.passes > 0 && rating.shooting > 82) ||
       (d < 3.22 && gap > 1.1) ||
       clock < 2.4 ||
@@ -212,9 +256,17 @@ function decide(s: Court, h: P, off: P[], def: P[], users: Inputs): Control {
   if (ready && held % 9 === 0 && clock > 1.35) {
     let best: P | undefined,
       score =
-        (set === 'iso' ? 5.5 : 3.52) + Math.min(1.5, gap * 0.53) + r.passes * 0.23 - Math.min(1.3, held / 126);
+        (set === 'iso' ? 5.5 : 3.52) +
+        Math.min(1.5, gap * 0.53) +
+        r.passes * 0.23 -
+        Math.min(1.3, held / 126);
     for (const q of off) {
-      if (q === h || dir * q.position.x < 0.35 || (r.lastPass?.id === q.id && held < 42) || q.pose === 'screen')
+      if (
+        q === h ||
+        dir * q.position.x < 0.35 ||
+        (r.lastPass?.id === q.id && held < 42) ||
+        q.pose === 'screen'
+      )
         continue;
       const at = add(q.position, q.velocity, 0.19),
         room = space(at, def),
@@ -246,10 +298,12 @@ function decide(s: Court, h: P, off: P[], def: P[], users: Inputs): Control {
       };
     }
   }
+  const attack = createSpace(s, h, def, gap, held);
+  if (attack) return attack;
   const pick = r.pick,
     side = pick?.dir ?? ((r.play + Math.floor(held / 73)) % 2 ? 1 : -1);
   let target = add(rim, v(-dir * 0.45, side * 0.54));
-  if (pick && held < 185 && (!pick.set || s.tick - pick.set < 43)) {
+  if (pick && !pick.release && held < 185 && (!pick.set || s.tick - pick.set < 43)) {
     target = pick.set ? add(pick.at, v(dir * 0.99, side * 0.87)) : add(pick.at, v(-dir * 1.67, -side * 0.52));
   } else if (gap < 1.44 && d > 3.1) {
     const forward = unit(sub(rim, a));
@@ -280,7 +334,12 @@ function defend(s: Court, p: P, index: number, h: P, def: P[]): Control {
     danger = dist(h.position, rim);
   const toward = unit(sub(rim, q.position)),
     pressure = scheme === 'press';
-  const cushion = on ? (pressure ? 0.68 : limit(0.7 + danger * 0.072 - level * 0.064, 0.7, 1.65)) : 1.11;
+  const matchup = (q.profile.ratings.shooting - 75) * 0.009 + (p.profile.ratings.perimeter - 76) * 0.006;
+  const cushion = on
+    ? pressure
+      ? 0.68
+      : limit(0.7 + danger * 0.072 - level * 0.064 - matchup, 0.7, 1.65)
+    : 1.11;
   let target = add(q.position, toward, cushion);
   const zone = scheme === 'zone23' && def.length === 5 && deep > 0;
   if (zone) {
@@ -297,16 +356,27 @@ function defend(s: Court, p: P, index: number, h: P, def: P[]): Control {
   } else if (!pressure && deep < -0.4) {
     target.x = dir * Math.max(target.x * dir, 1.5 + index * 0.82);
   } else if (!on) {
-    const help = limit((5.5 - danger) * 0.27, 0, 0.72);
+    const help = limit((5.5 - danger) * 0.12, 0, 0.32);
     const weak = q.position.z * h.position.z <= 0;
-    target = add(target, sub(v(rim.x - dir * 1.48, h.position.z * 0.28), target), weak ? help + 0.1 : help * 0.28);
-    if (s.ball.kind === 'pass' && r.flight?.kind === 'pass' && q.id === r.flight.to)
-      target = add(q.position, toward, 0.78);
+    target = add(
+      target,
+      sub(v(rim.x - dir * 1.48, h.position.z * 0.28), target),
+      weak ? help + 0.1 : help * 0.28,
+    );
+    target = helpSpot(s, h, p, target);
   }
   if (on && deep > 0 && gap < 2.6) target = add(target, h.velocity, 0.036 + 0.011 * level);
-  if (on && r.gather && danger > 3.4) target = add(target, toward, 0.28);
+  const flight = r.flight;
+  if (on && flight?.kind === 'pass') {
+    const delay = limit(10 - level - (p.profile.ratings.iq - 72) * 0.11, 3, 13);
+    // Close out once the pass is readable. Sprint to the catch, then chop
+    // the last stride. Late arrivals carry momentum on a pump fake.
+    if (flight.age < delay) target = add(q.position, toward, 1.53);
+    else target = add(flight.end, toward, 0.85);
+  }
+  if (on && r.gather && danger > 3.4) target = add(target, toward, 0.105);
   const input = go(p, target, dist(p.position, target) > 1.76 || deep < 0);
-  input.intenseD = gap < 2.28 && on;
+  input.intenseD = gap < 2.28 && on && size(p.velocity) < 5.15;
   const fake = s.tick - body(s, h).fake;
   if (gap < 2.1) {
     input.handsUp = gap < 1.52 || !!r.gather;
@@ -314,7 +384,7 @@ function defend(s: Court, p: P, index: number, h: P, def: P[]): Control {
       (r.gather &&
         r.gather.elapsed >= r.gather.ideal * (0.85 - 0.037 * level) &&
         gap < 1.47 &&
-        (q.profile.ratings.interior + r.caught + index * 13) % 10 < 4 + level) ||
+        (p.profile.ratings.interior + r.caught + index * 13) % 10 < (danger < 3 ? 4 : 3) + level) ||
       (fake === 8 && random(s) < 0.67 - 0.09 * level)
     )
       input.contest = true;
@@ -329,6 +399,7 @@ export function readFloor(s: Court, users: Inputs): Record<string, Control> {
     out: Record<string, Control> = { ...users },
     off = s.players.filter((p) => p.side === s.possession);
   const def = s.players.filter((p) => p.side === other(s.possession));
+  s.playGuide = undefined;
   const f = r.flight;
   const h = find(s, s.ball.ownerId) ?? find(s, f?.kind === 'pass' ? f.to : f?.from) ?? off[0];
   if (s.freeThrow) {
@@ -356,9 +427,13 @@ export function readFloor(s: Court, users: Inputs): Record<string, Control> {
     return out;
   }
   align(s, off, def, h);
-  if (!f) actions(s, off, def, h, users);
+  if (!f) {
+    actions(s, off, def, h, users);
+    runActions(s, h, off, users);
+  }
+  rotate(s, h, def);
   const pick = r.pick;
-  if (pick?.set && !pick.switched && s.defenseScheme?.[other(h.side)] === 'switch') {
+  if (pick?.set && !pick.release && !pick.switched && s.defenseScheme?.[other(h.side)] === 'switch') {
     const a = def.find((p) => r.mark[p.id] === h.id),
       b = def.find((p) => r.mark[p.id] === pick.id);
     if (a && b && dist(a.position, pick.at) < 1.64) {
@@ -370,8 +445,11 @@ export function readFloor(s: Court, users: Inputs): Record<string, Control> {
   for (const p of off)
     if (!users[p.id]) {
       if (p !== h) out[p.id] = route(s, p, h);
-      else if (f?.kind === 'pass') out[p.id] = go(p, f.end, true);
-      else out[p.id] = decide(s, p, off, def, users);
+      else if (f?.kind === 'pass') {
+        const remaining = Math.max(0.05, f.duration - f.age / 60);
+        const delta = sub(f.end, p.position);
+        out[p.id] = { move: unit(delta, limit(size(delta) / remaining / 6.65)), sprint: true };
+      } else out[p.id] = decide(s, p, off, def, users);
     }
   def.forEach((p, i) => (out[p.id] ??= defend(s, p, i, h, def)));
   return out;

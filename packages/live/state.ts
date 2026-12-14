@@ -35,7 +35,9 @@ export const find = (s: GameState, id?: string | null) => s.players.find((p) => 
 export const bounds = (s: GameState, a: Vec2) =>
   v(limit(a.x, s.config.halfCourt ? 0.25 : -14.06, 14.06), limit(a.z, -7.37, 7.37));
 export const difficulty = (s: GameState) =>
-  ['Rookie', 'Pro', 'All-Star', 'Superstar', 'Hall of Fame', 'Legendary'].indexOf(s.config.difficulty ?? 'Pro');
+  ['Rookie', 'Pro', 'All-Star', 'Superstar', 'Hall of Fame', 'Legendary'].indexOf(
+    s.config.difficulty ?? 'Pro',
+  );
 export const isFinish = (style: ShotType) =>
   ['dunk', 'contactDunk', 'euro', 'layup', 'reverseLayup'].includes(style);
 export const isDunk = (style: ShotType) => style === 'dunk' || style === 'contactDunk';
@@ -47,6 +49,11 @@ export type Gather = {
   ideal: number;
   peak: number;
   auto?: number;
+  assisted?: boolean;
+  putback?: boolean;
+  oop?: boolean;
+  startBall?: Vec3;
+  startRise?: number;
   catchReady: boolean;
   bank: boolean;
   jump: number;
@@ -90,6 +97,13 @@ type Body = {
   prev: Partial<Control>;
   lastMove: number;
   queuedMove?: number;
+  queuedDir?: Vec2;
+  burst?: number;
+  catch?: { at: Vec3; tick: number };
+  flyBy?: number;
+  dunk?: number;
+  three?: number;
+  board?: number;
   lastPick: number;
   steps: number;
   streak: number;
@@ -106,10 +120,21 @@ export type Run = {
   lastPass?: { id: string; tick: number };
   passes: number;
   play: number;
-  pick?: { id: string; at: Vec2; born: number; set?: number; dir: number; user: boolean; switched?: boolean };
+  pick?: {
+    id: string;
+    at: Vec2;
+    born: number;
+    set?: number;
+    dir: number;
+    user: boolean;
+    switched?: boolean;
+    release?: number;
+  };
   mark: Record<string, string>;
   spots: Record<string, number>;
-  cut?: { id: string; start: number };
+  cut?: { id: string; start: number; called?: boolean; to?: Vec2 };
+  help?: { id: string; cover?: string; at: number; ball: string };
+  sequence?: { id: string; start: number; side: number; type: 'drive' | 'pull' | 'post' | 'counter' };
   clockStop: number;
   next?: Side;
   restart?: 'outlet' | 'check' | 'practice' | 'free' | 'period' | 'timeout';
@@ -151,7 +176,15 @@ export function log(
   points?: number,
   position = p.position,
 ) {
-  s.events.push({ type, side: p.side, tick: s.tick, playerId: p.id, position: { ...position }, detail, points });
+  s.events.push({
+    type,
+    side: p.side,
+    tick: s.tick,
+    playerId: p.id,
+    position: { ...position },
+    detail,
+    points,
+  });
 }
 export function flash(s: Court, text: string, tone: 'gold' | 'green' | 'blue' | 'red', playerId?: string) {
   s.callout = { tick: s.tick, text, tone, playerId };
@@ -169,6 +202,8 @@ export function take(s: Court, p: P, newTrip = false) {
     r.cut = undefined;
     r.spots = {};
     r.mark = {};
+    r.help = undefined;
+    s.playGuide = undefined;
     r.lastPass = undefined;
     s.shotClock = 24;
     r.back = 0;
@@ -177,6 +212,7 @@ export function take(s: Court, p: P, newTrip = false) {
     r.clear = changed && !newTrip && !!s.config.halfCourt && !outside(p.position, basket(s));
     if (r.clear) flash(s, 'Clear beyond the arc', 'gold', p.id);
   }
+  r.sequence = undefined;
   if (r.pick?.id === p.id) r.pick = undefined;
   if (r.cut?.id === p.id) r.cut = undefined;
   s.possession = p.side;
@@ -186,14 +222,23 @@ export function take(s: Court, p: P, newTrip = false) {
   const b = body(s, p);
   b.steps = 0;
   b.gait = 0;
+  b.burst = undefined;
+  b.queuedMove = undefined;
+  b.catch = undefined;
   b.move = undefined;
   b.after = undefined;
   s.charge = {};
   s.shotMeter = null;
-  s.ball = { kind: 'held', ownerId: p.id, position: { ...p.position, y: 1.15 }, velocity: { x: 0, y: 0, z: 0 } };
+  s.ball = {
+    kind: 'held',
+    ownerId: p.id,
+    position: { ...p.position, y: 1.15 },
+    velocity: { x: 0, y: 0, z: 0 },
+  };
 }
 export function stop(s: Court, next: Side, reason: Run['restart'], ticks = 43) {
   const r = s.simulation;
+  s.playGuide = undefined;
   r.clockStop = s.tick + ticks;
   r.next = next;
   r.restart = reason;

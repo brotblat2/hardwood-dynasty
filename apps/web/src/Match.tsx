@@ -1,4 +1,5 @@
 import { smartTarget } from '../../../packages/live/ball.ts';
+import { createReel } from './highlights.ts';
 import { Replay, record } from './Replay.tsx';
 import './match.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -58,6 +59,7 @@ function cleanMultiplayerInput(input: Control): Control {
   if (input.shotType) out.shotType = input.shotType;
   if (input.pumpFake) out.pumpFake = true;
   if (input.callScreen) out.callScreen = true;
+  if(input.callCut)out.callCut=true;
   if (input.callPass) out.callPass = true;
   if (input.offensePlay) out.offensePlay = input.offensePlay;
   if (input.defenseScheme) out.defenseScheme = input.defenseScheme;
@@ -74,6 +76,7 @@ const initialSelection = (state: GameState, side: Side, locked?: string) =>
 
 export function Match({ setup, camera, quality, bindings, mute, onExit, onResult, onSnapshot }: MatchProps) {
   const film = useRef<GameState[]>([]);
+  const reel=useMemo(createReel,[setup]);
   const [replay, setReplay] = useState(false);
   const watching = useRef(false);
   watching.current = replay;
@@ -120,7 +123,11 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
   const meterFillRef = useRef<HTMLDivElement>(null);
   const meterGreenRef = useRef<HTMLSpanElement>(null);
   const meterNotchRef = useRef<HTMLElement>(null);
-  const calloutRef = useRef<HTMLDivElement>(null);
+  const matchupRef=useRef<HTMLDivElement>(null);
+  const guideRef=useRef<SVGSVGElement>(null);
+  const routeRef=useRef<SVGPathElement>(null);
+  const targetRef=useRef<SVGGElement>(null);
+  const guideLabel=useRef<SVGTextElement>(null);
   const playCalloutRef = useRef<HTMLDivElement>(null);
   const badgeRefs = useRef<(HTMLButtonElement | null)[]>([null, null, null, null]);
   const controls = useControls({ enabled: !paused && !error && ready, bindings });
@@ -200,6 +207,9 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
     };
 
     let catchRequest = -1;
+    let extraPass:{tick:number;aim:Control['move']}|undefined;
+    let lastPreview=-100;
+    let shootingPlayer:string|undefined;
     const readFor = (state: GameState): { id: string; input: Control } => {
       const {
         switchPlayer, passAim, iconPassToggle, iconSlot, padSlot, callPlay, toggleScreenMode, proStick, rightStick, touchShotReleased, keyboardShotReleased, ...input
@@ -210,6 +220,11 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
       }
       const own = state.players.filter(player => player.side === side.current);
       const owner = own.find(player => player.id === state.ball.ownerId);
+      // A long hold that auto-released on the previous frame must not
+      // turn into a rebound jump or a second shot on the next possession.
+      if(!input.shoot)shootingPlayer=undefined;
+      else if(shootingPlayer&&owner?.id!==shootingPlayer)input.shoot=false;
+      if(input.shoot&&owner?.id===selected.current)shootingPlayer=owner.id;
       const half = state.config.halfCourt ?? state.config.mode === 'blacktop';
       const moveCourt = renderer.current?.projectMove(input.move) ?? input.move;
       if (lastPossessionRef.current !== state.possession) {
@@ -224,11 +239,20 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
       }
       // A shot pressed during the last part of a pass belongs to the
       // receiver. Buffer the edge so a quick catch-and-shoot is possible.
-      if(state.ball.kind==='pass'&&state.possession===side.current&&!setup.playerLock&&input.shoot)catchRequest=state.tick;
+      const receivingPass=state.ball.kind==='pass'&&state.possession===side.current&&!setup.playerLock;
+      if(receivingPass&&input.shoot)catchRequest=state.tick;
+      if(receivingPass&&input.pass)extraPass={tick:state.tick,aim:passAim??input.move};
+      if(owner&&extraPass&&state.tick-extraPass.tick<=16&&!input.shoot){
+        input.pass=true;
+        input.passType='chest';
+      }
       if(owner&&!setup.playerLock&&catchRequest>=0&&state.tick-catchRequest<14){
         input.shoot=true;catchRequest=-1;
       }
-      if(state.possession!==side.current||state.phase!=='live')catchRequest=-1;
+      if(state.possession!==side.current||state.phase!=='live'||state.ball.kind==='loose'){
+        catchRequest=-1;
+        extraPass=undefined;
+      }
       const looseOrShot = state.ball.ownerId === null;
       const defending = !looseOrShot && state.possession !== side.current && owner?.id !== selected.current;
       const contextSwitch = (defending || (looseOrShot && state.ball.kind!=='pass')) && input.pass && (!input.passType || input.passType === 'chest');
@@ -300,6 +324,8 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         } else if (iconPassRef.current && input.shoot && padSlot === undefined) {
           syncIconPass(false);
         }
+        if(padSlot===2&&!input.pass&&!iconPassRef.current)input.callCut=true;
+        if(padSlot===1&&!input.pass&&!iconPassRef.current)input.pumpFake=true;
         if (input.screen) {
           input.callScreen = true;
           input.screenMode = screenModeRef.current;
@@ -320,10 +346,19 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
             if (shotType) input.shotType = shotType;
           }
         }
-        const aim = passAim ? (renderer.current?.projectMove(passAim) ?? passAim) : moveCourt;
-        const preview = input.targetId ?? selectPassTarget(owner, own, aim, half ? 1 : attackSign(side.current), state.players)
+        const bufferedAim=extraPass&&state.tick-extraPass.tick<=16?extraPass.aim:undefined;
+        extraPass=undefined;
+        const direction=passAim??bufferedAim;
+        const aim = direction ? (renderer.current?.projectMove(direction) ?? direction) : moveCourt;
+        const neutral=Math.hypot(aim.x,aim.z)<.22;
+        const guided=state.playGuide && state.playGuide.kind!=='Pick';
+        const keep=neutral&&!guided&&state.tick-lastPreview<12&&mates.some(p=>p.id===passTargetPreviewRef.current);
+        const preview = input.targetId ?? (keep?passTargetPreviewRef.current:undefined) ??
+          selectPassTarget(owner, own, aim, half ? 1 : attackSign(side.current), state.players)
           ?? smartTarget(state,owner);
+        if(preview!==passTargetPreviewRef.current)lastPreview=state.tick;
         passTargetPreviewRef.current = preview;
+        if(input.callCut)input.targetId=preview;
         if (input.pass) {
           input.targetId ??= preview;
           syncIconPass(false);
@@ -334,7 +369,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         passTargetPreviewRef.current = undefined;
         if (looseOrShot) {
           if (input.shoot) {
-            input.contest = true;
+            input.contest = !receivingPass;
             input.shoot = false;
           }
           if (input.intenseD) {
@@ -392,12 +427,14 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
     let qualityAdjusted = false;
     let heldFrame = false;
     const resetFrame=()=>{heldFrame=false};
+    const onVisibility=()=>{last=performance.now();resetFrame();if(document.hidden)audio?.hush()};
+    document.addEventListener('visibilitychange',onVisibility);
     window.addEventListener('resize',resetFrame);
     let residual = 0;
     const tickMs = 1000 / TICK_RATE;
     const loop = (now: number) => {
-      if(watching.current)heldFrame=false;
       if (watching.current || document.hidden) {
+        heldFrame=!watching.current;
         last=now; frame=requestAnimationFrame(loop);return;
       }
 
@@ -425,6 +462,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
           const { id, input } = readFor(local.state);
           state = local.step({ [id]: input });
           record(film.current,state);
+          if(state.config.mode!=='practice')reel.capture(film.current,state);
           residual -= tickMs;
           if (state.phase === 'final') break;
         }
@@ -454,7 +492,22 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         const curCharge = renderState.charge[selected.current] ?? 0;
         const receiving=renderState.players.find(p=>p.id===passTargetPreviewRef.current && p!==activePlayer);
         const opposing=renderState.players.find(p=>p.id===renderState.ball.ownerId&&p.side!==side.current);
-        const tags=[activePlayer,receiving??opposing];
+        const matchup=matchupRef.current;
+        const assignment=activePlayer?.action?.assignment;
+        const mark=assignment && renderState.players.find(p=>p.id===assignment);
+        if(matchup){
+          matchup.hidden=true;
+          if(r&&activePlayer&&mark&&activePlayer.side!==renderState.possession&&renderState.phase==='live'&&!pausedRef.current){
+            const from=r.projectPoint(activePlayer.position.x,0,activePlayer.position.z);
+            const to=r.projectPoint(mark.position.x,0,mark.position.z);
+            const theta=Math.atan2(to.y-from.y,to.x-from.x);
+            if(from.visible&&to.visible&&Math.hypot(to.x-from.x,to.y-from.y)>35){
+              matchup.hidden=false;
+              matchup.style.transform='translate('+from.x+'px,'+from.y+'px) rotate('+theta+'rad) translateX(27px)';
+            }
+          }
+        }
+        const tags=[activePlayer,receiving??(mark||opposing)];
         tags.forEach((p,i)=>{
           const el=nameTags.current[i];if(!el)return;
           el.hidden=true;
@@ -472,7 +525,8 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         });
         const meterEl = meterRef.current;
         const meterFillEl = meterFillRef.current;
-        const meter = renderState.shotMeter?.playerId === selected.current ? renderState.shotMeter : undefined;
+        // Position interpolation leaves the release cue one tick behind.
+        const meter = state.shotMeter?.playerId === selected.current ? state.shotMeter : undefined;
         const progress = meter?.progress ?? curCharge;
         if (meterEl && meterFillEl && r && activePlayer && progress > 0 && !pausedRef.current) {
           const pt = r.projectPoint(activePlayer.position.x, 1.02, activePlayer.position.z);
@@ -501,14 +555,22 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
           meterEl.hidden = true;
         }
 
-        const fb = renderState.shotFeedback;
-        const calloutEl = calloutRef.current;
-        if(calloutEl){
-          calloutEl.hidden=true;
-          if(fb && renderState.tick-fb.tick<118 && !pausedRef.current && renderState.players.some(p=>p.id===fb.playerId && p.side===side.current)){
-            calloutEl.hidden=false;
-            calloutEl.dataset.tone=fb.green?'green':fb.timing.startsWith('Slightly')?'good':'miss';
-            calloutEl.textContent=[fb.style,fb.green?'Perfect':fb.timing,fb.contest+(fb.contestPct?' '+fb.contestPct+'%':'')].join('   /   ').toUpperCase();
+        const guide=renderState.playGuide, layer=guideRef.current;
+        if(layer&&r&&routeRef.current&&targetRef.current&&guideLabel.current){
+          const actor=guide&&guide.side===side.current&&renderState.players.find(p=>p.id===guide.id);
+          layer.style.display='none';
+          if(actor&&guide&&!pausedRef.current&&!iconPassRef.current){
+            const from=r.projectPoint(actor.position.x,.04,actor.position.z);
+            const to=r.projectPoint(guide.to.x,.04,guide.to.z);
+            if(from.visible&&to.visible){
+              const len=Math.hypot(to.x-from.x,to.y-from.y);
+              routeRef.current.setAttribute('d',len>36?'M '+from.x+' '+from.y+' L '+to.x+' '+to.y:'');
+              targetRef.current.setAttribute('transform','translate('+to.x+','+to.y+')');
+              layer.dataset.set=String(guide.set&&guide.kind==='Pick');
+              guideLabel.current.textContent=guide.kind==='Pick'&&guide.set?'SET':guide.kind.toUpperCase();
+              guideLabel.current.setAttribute('y',len<42?'37':'22');
+              layer.style.display='block';
+            }
           }
         }
 
@@ -521,7 +583,9 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
           playCalloutEl.dataset.tone = callout.tone;
           playCalloutEl.textContent = callout.text;
           if (pt && pt.visible) {
-            playCalloutEl.style.transform = `translate(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px) translate(-50%, -100%)`;
+            const margin=playCalloutEl.offsetWidth*.5+8;
+            const x=Math.max(margin,Math.min(container.clientWidth-margin,pt.x));
+            playCalloutEl.style.transform='translate('+x+'px,'+Math.max(93,pt.y)+'px) translate(-50%, -100%)';
           } else {
             playCalloutEl.style.transform = `translate(${(container.clientWidth * 0.5).toFixed(1)}px, ${(container.clientHeight * 0.24).toFixed(1)}px) translate(-50%, -100%)`;
           }
@@ -551,7 +615,8 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         }
 
         if (!pausedRef.current) audio?.update(state, selected.current);
-        if (now - lastHud >= 70 || (state.phase === 'final' && !delivered.current)) {
+        if(frozen)audio?.hush();
+        if (now - lastHud >= (state.shotMeter?32:70) || (state.phase === 'final' && !delivered.current)) {
           setHud({ ...state, ball: { ...state.ball }, charge: { ...state.charge }, score: [...state.score] });
           setSelection(selected.current);
           lastHud = now;
@@ -566,6 +631,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
     };
     frame = requestAnimationFrame(loop);
     return () => {
+      document.removeEventListener('visibilitychange',onVisibility);
       window.removeEventListener('resize',resetFrame);
       cancelAnimationFrame(frame);
       if (audio) {
@@ -596,16 +662,18 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
   const event = hud?.events.at(-1);
   const practice = hud?.config.mode==='practice';
   const park = hud?.config.mode==='blacktop';
-  const replayButton = !setup.online && film.current.length>1 && <button className="button" onClick={()=>setReplay(true)}>Instant replay</button>;
+  const replayButton = !setup.online && film.current.length>1 && <button className="button" onClick={()=>setReplay(true)}>Instant replay{reel.clips.length>0&&<small className="clip-count">{reel.clips.length} highlight{reel.clips.length!==1?'s':''}</small>}</button>;
   const practiceStats=practice && hud ? summarizeGame(hud).players.find(p=>p.id===selection) : undefined;
   const finish = hud?.phase === 'final';
-  const touchContext: TouchContext = hud?.freeThrow
+  const touchContext: TouchContext = practice?'gym':hud?.ball.kind==='pass'&&hud.possession===side.current&&!setup.playerLock?'catch':hud?.freeThrow
     ? 'freeThrow'
     : hud?.ball.kind === 'loose' || hud?.ball.kind === 'shot'
       ? 'loose'
       : hud?.possession === side.current
         ? (hud?.ball.ownerId === selection ? 'offense' : 'offball')
         : 'defense';
+  const feedback=hud?.shotFeedback;
+  const ownFeedback=feedback&&hud&&hud.tick-feedback.tick<128&&hud.players.some(p=>p.id===feedback.playerId&&p.side===side.current);
   const lastScore = hud?.events.findLast(value => value.type === 'score');
   const scoreFlash = lastScore && hud && hud.tick - lastScore.tick < TICK_RATE;
   const charge = hud?.charge[selection] ?? 0;
@@ -707,7 +775,8 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
             controls.touch.pass(aim, picked?.id === selected.current ? undefined : picked?.id);
           }
         } else {
-          const shooting = hasBall || state.freeThrow?.shooterId === selected.current;
+          const shooting = hasBall || state.freeThrow?.shooterId === selected.current ||
+            (!setup.playerLock&&state.ball.kind==='pass'&&state.possession===side.current);
           if (!shooting && state.possession === side.current && state.ball.ownerId) controls.touch.pass();
           else controls.touch.press(event.pointerId, shooting ? 'shoot' : 'contest');
         }
@@ -723,7 +792,19 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         <div className="overhead-meter__fill" ref={meterFillRef} />
         <i className="overhead-meter__notch" ref={meterNotchRef} style={{ left: `${(IDEAL_RELEASE / 1.2) * 100}%` }} />
       </div>
-      <div className="shot-callout" aria-hidden="true" ref={calloutRef} hidden />
+      <div className="match-arrow" ref={matchupRef} hidden aria-hidden="true" />
+      <svg ref={guideRef} aria-hidden="true" className="play-route" width="100%" height="100%">
+        <path ref={routeRef} />
+        <g ref={targetRef}>
+          <ellipse rx="16" ry="7"/>
+          <text ref={guideLabel} textAnchor="middle" />
+        </g>
+      </svg>
+      {ownFeedback&&!paused&&!finish&&<div className="release-strip" key={feedback.tick} data-grade={feedback.green?'green':feedback.timing.startsWith('Slightly')||feedback.assisted?'close':'miss'}>
+        <div><small>{feedback.rhythm?'In rhythm':feedback.style}</small><strong>{feedback.distance!=null?Math.round(feedback.distance*3.281)+' FT':feedback.style}</strong></div>
+        <div><small>{feedback.assisted?'Assisted':feedback.green?'Release':feedback.releaseMs!=null?Math.abs(feedback.releaseMs)+' ms':'Release'}</small><strong>{feedback.green?'Perfect':feedback.assisted?'Tap':feedback.timing}</strong></div>
+        <div><small>Coverage</small><strong>{feedback.contestPct?feedback.contestPct+'% · ':''}{feedback.contest}</strong></div>
+      </div>}
       <div className="play-callout" aria-hidden="true" ref={playCalloutRef} hidden />
       {[0, 1, 2, 3].map(slot => (
         <button
@@ -795,15 +876,16 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         <span><kbd>{[keys.up,keys.left,keys.down,keys.right].map(k=>formatKeys([k[0]])).join('')}</kbd> Move</span>
         <span><kbd>{formatKeys(keys.sprint)}</kbd> Sprint</span>
         {touchContext !== 'offball' && <span><kbd>{formatKeys(keys.shoot)}</kbd> {touchContext==='loose'?'Rebound':touchContext==='defense'?'Block':'Hold & release'}</span>}
-        {touchContext !== 'freeThrow' && !practice && <span><kbd>{formatKeys([keys.pass[0]])}</kbd> {touchContext==='offball'?'Call':touchContext==='offense'?'Pass':'Switch'}</span>}
-        {touchContext==='offense' && <span><kbd>{formatKeys(keys.dribble)}</kbd> Handles</span>}
-        {touchContext==='offense' && !practice && <span><kbd>{formatKeys(keys.screen)}</kbd> Pick</span>}
+        {touchContext !== 'freeThrow' && !practice && <span><kbd>{formatKeys([keys.pass[0]])}</kbd> {touchContext==='offball'?'Call':touchContext==='catch'?'Swing':touchContext==='offense'?'Pass':'Switch'}</span>}
+        {(touchContext==='offense'||touchContext==='gym') && <span><kbd>{formatKeys(keys.dribble)}</kbd> Handles</span>}
+        {touchContext==='offense' && !practice && <><span><kbd>{formatKeys(keys.screen)}</kbd> {hud.playGuide?.kind==='Pick'?'Slip':'Pick'}</span><span><kbd>{formatKeys(keys.callCut)}</kbd> Cut</span></>}
         {touchContext==='defense' && <><span><kbd>{formatKeys(keys.intenseD)}</kbd> Guard</span><span><kbd>{formatKeys(keys.steal)}</kbd> Steal</span></>}
       </div>
     )}
     <TouchControls
       touch={controls.touch}
       context={touchContext}
+      pickSet={hud?.playGuide?.kind==='Pick'}
       charge={charge}
       shotMeter={hud?.shotMeter?.playerId === selection ? hud.shotMeter : null}
       iconPassActive={iconPassActive}
@@ -826,7 +908,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
       <button className="button" onClick={returnToMenu}>Leave room</button>
     </Overlay>}
     {error && <Overlay><h2>Couldn’t start the match</h2><p>{error}</p><button className="button primary" onClick={returnToMenu}>Back to menu</button></Overlay>}
-    {replay && renderer.current && <Replay frames={film.current} renderer={renderer.current} close={()=>setReplay(false)} restore={cameraMode} />}
+    {replay && renderer.current && <Replay frames={film.current} clips={reel.clips} renderer={renderer.current} close={()=>setReplay(false)} restore={cameraMode} />}
     {paused && !replay && !finish && !error && <Overlay><p className="eyebrow">GAME PAUSED</p><h2>{practice?'Practice':hud?.teams[0].abbreviation+' '+hud?.score[0]+' – '+hud?.score[1]+' '+hud?.teams[1].abbreviation}</h2>
       <button className="button primary" onClick={() => { setPaused(false); stage.current?.focus(); }}>Resume game</button>
       <button className="button" onClick={returnToMenu}>{onSnapshot ? 'Save and exit' : 'Back to menu'}</button>

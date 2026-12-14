@@ -129,7 +129,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
           return end?project(depth,y,side*along):project(-side*along,y,depth);
         };
         if((end?camera.position.x:camera.position.z)*side>offset-1)continue;
-        const panels=end?5:8;
+        const panels=end?9:13;
         for(let i=0;i<panels;i++){
           const u=i/panels,w=(i+1)/panels;
           const a=at(u,true),b=at(w,true),c=at(u,false),d=at(w,false);
@@ -483,8 +483,11 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const digit = upper(0, 1.44, 0.147 * showFront);
     const leftNumber = upper(-0.09, 1.44, 0.144 * showFront);
     const rightNumber = upper(0.09, 1.44, 0.144 * showFront);
-    const widthFactor = Math.hypot(rightNumber.x - leftNumber.x, rightNumber.y - leftNumber.y) / Math.max(1, unit * 0.18);
-    if (widthFactor > 0.36 && digit.depth >= -1 && digit.depth <= 1) {
+    // Use the visible portion of the panel. Perspective alone overstates
+    // its width when a player turns sideways close to the lens.
+    const widthFactor = Math.min(Math.abs(towardCamera)/Math.max(.01,Math.hypot(towardCamera,acrossCamera))+.04,
+       Math.hypot(rightNumber.x - leftNumber.x, rightNumber.y - leftNumber.y) / Math.max(1, unit * 0.18));
+    if (widthFactor > 0.49 && digit.depth >= -1 && digit.depth <= 1) {
       target.save();
       target.translate(digit.x, digit.y);
       target.scale(Math.min(1.05, widthFactor), 1);
@@ -492,7 +495,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       target.textBaseline = 'middle';
       target.fillStyle = palette.ink;
       target.font = `900 ${Math.max(5.4 * ratio, size * 0.139)}px sans-serif`;
-      target.fillText(String(player.profile.number), 0, 0);
+      target.fillText(String(player.profile.number), 0, 0,unit*.315);
       if (detail && size > 58 * ratio) {
         target.font = `800 ${Math.max(3.1 * ratio, size * 0.045)}px sans-serif`;
         target.fillText(showFront===1?palette.wordmark:player.profile.name.split(' ').at(-1)!.toUpperCase(), 0, -size * 0.086,unit*.34);

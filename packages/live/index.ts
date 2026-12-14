@@ -177,7 +177,8 @@ function live(s: Court, users: Inputs) {
       r.clear = false;
       flash(s, 'Ball cleared', 'blue', h.id);
     }
-    if (!s.freeThrow && c.pass && (!r.gather || r.gather.elapsed < r.gather.ideal * 0.83) && pass(s, h, c)) return;
+    if (!s.freeThrow && c.pass && (!r.gather || r.gather.elapsed < r.gather.ideal * 0.83) && pass(s, h, c))
+      return;
     if (reach(s, h)) return;
     if (c.shoot && r.clear) {
       flash(s, 'Clear beyond the arc', 'gold', h.id);
@@ -194,7 +195,7 @@ function live(s: Court, users: Inputs) {
     }
   } else if (r.flight?.kind === 'pass') passStep(s, r.flight);
   else if (r.flight?.kind === 'shot') flightStep(s, r.flight);
-  else if (r.flight?.kind === 'loose') scramble(s, r.flight);
+  else if (r.flight?.kind === 'loose') scramble(s, r.flight, users);
 }
 
 // Every mutable decision lives in the serializable snapshot, including the
@@ -294,6 +295,14 @@ export function createLiveGame(teams: [Team, Team], config: GameConfig = {}, ini
           p.velocity = unit(p.velocity, Math.hypot(p.velocity.x, p.velocity.z) * 0.86);
           p.position = bounds(s, add(p.position, p.velocity, dt));
           if (p.action?.jumpHeight) p.action.jumpHeight = Math.max(0, p.action.jumpHeight - 0.038);
+          const b = body(s, p);
+          if (p.action)
+            p.action.celebrate =
+              b.dunk && s.tick - b.dunk < 23
+                ? 'dunk'
+                : b.three && s.tick - b.three < 36
+                  ? 'three'
+                  : undefined;
           if (s.tick > r.clockStop - 20) p.pose = 'idle';
         }
         if (s.tick >= r.clockStop) reset(s, r.next ?? s.possession, r.restart);

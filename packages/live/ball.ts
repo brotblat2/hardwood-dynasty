@@ -1,5 +1,5 @@
 import type { Control, GameState } from '../contracts/index.ts';
-import type { Court, Flight, P } from './state.ts';
+import type { Court, Flight, Inputs, P } from './state.ts';
 import {
   add,
   atLine,
@@ -29,6 +29,7 @@ import { shot } from './shots.ts';
 // Default recipient for an untargeted pass. Reward a clean passing lane,
 // space at the catch and a cut toward the rim. Keep the UI in sync.
 export function smartTarget(s: GameState, p: P) {
+  if (s.playGuide && s.playGuide.side === p.side && s.playGuide.kind !== 'Pick') return s.playGuide.id;
   const def = s.players.filter((q) => q.side !== p.side);
   const rim = basket(s, p.side);
   let best: number = -Infinity,
@@ -63,18 +64,34 @@ export function smartTarget(s: GameState, p: P) {
 export function pass(s: Court, p: P, c: Control) {
   const r = s.simulation;
   const targets = s.players.filter((q) => p.side === q.side && p !== q);
-  const rank = (q: P) => dot(unit(sub(q.position, p.position)), c.move) * 10 - dist(p.position, q.position) * 0.14;
+  const rank = (q: P) =>
+    dot(unit(sub(q.position, p.position)), c.move) * 10 - dist(p.position, q.position) * 0.14;
   const target = c.targetId ?? (size(c.move) < 0.15 ? smartTarget(s, p) : undefined);
   const q = targets.find((q) => q.id === target) ?? targets.sort((a, b) => rank(b) - rank(a))[0];
   if (!q) return false;
   const style = c.passType ?? 'chest',
-    start = { ...p.position, y: style === 'lob' ? 1.97 : 1.44 };
+    start = { ...s.ball.position };
+  // Throw from the current hand. A pass off a low dribble is scooped up,
+  // not teleported to the passer's chest.
+  start.y = Math.max(0.68, start.y);
+  if (style === 'lob') start.y = Math.max(start.y, 1.48);
   const speed =
     (style === 'lob' ? 10.8 : style === 'bounce' ? 13 : 16.9) * (p.profile.ratings.passing * 0.004 + 0.7);
   const duration = limit(dist(start, q.position) / speed + 0.045, 0.155, 1.46);
-  const lead = bounds(s, add(q.position, q.velocity, duration * 0.67));
+  const guide = s.playGuide?.id === q.id && s.playGuide.kind !== 'Pick' ? s.playGuide.to : undefined;
+  const lead = bounds(
+    s,
+    guide
+      ? add(
+          q.position,
+          unit(sub(guide, q.position)),
+          Math.min(dist(q.position, guide), duration * limit(size(q.velocity) + 1.7, 3.5, 6.44)),
+        )
+      : add(q.position, q.velocity, duration * 0.75),
+  );
+  s.playGuide = undefined;
   const oop = style === 'lob' && dist(lead, basket(s)) < 2.09 && dist(p.position, q.position) > 2.65;
-  const end = { ...lead, y: oop ? 2.64 : 1.25 };
+  const end = { ...lead, y: oop ? 2.64 : q.profile.height * 0.64 };
   log(s, 'pass', p, style);
   p.action = { ...p.action, passStyle: style };
   p.facing = Math.atan2(end.z - start.z, end.x - start.x);
@@ -112,7 +129,11 @@ export function reach(s: Court, p: P) {
       hand = body(s, p);
     const skill = (q.profile.ratings.perimeter - p.profile.ratings.handling) * 0.005;
     const chance = limit(
-      (1.21 - gap) * 0.75 + (exposes ? 0.15 : 0) + skill - (hand.move ? 0.21 : 0) - (p.action?.postUp ? 0.25 : 0),
+      (1.21 - gap) * 0.75 +
+        (exposes ? 0.15 : 0) +
+        skill -
+        (hand.move ? 0.21 : 0) -
+        (p.action?.postUp ? 0.25 : 0),
       0.018,
       0.79,
     );
@@ -149,7 +170,11 @@ export function passStep(s: Court, f: Extract<Flight, { kind: 'pass' }>) {
     if (t < 0.11 || d.side === p.side || f.tested.includes(d.id)) continue;
     const swiping = s.tick - body(s, d).steal < 17;
     const gap = dist(d.position, pos);
-    if (gap > (swiping ? 0.84 : 0.43) || y > d.profile.height + (d.action?.jumpHeight ?? 0) + 0.13 || y < 0.48)
+    if (
+      gap > (swiping ? 0.84 : 0.43) ||
+      y > d.profile.height + (d.action?.jumpHeight ?? 0) + 0.13 ||
+      y < 0.48
+    )
       continue;
     f.tested.push(d.id);
     const chance = limit(
@@ -170,7 +195,10 @@ export function passStep(s: Court, f: Extract<Flight, { kind: 'pass' }>) {
       s.simulation.flight = { kind: 'loose', from: p.id, age: 0, touched: p.side, rebound: false };
       return;
     }
+    const catchPoint = { ...s.ball.position };
     take(s, q);
+    body(s, q).catch = { at: catchPoint, tick: s.tick };
+    s.ball.position = catchPoint;
     s.simulation.lastPass = { id: p.id, tick: s.tick };
     if (f.oop && dist(q.position, basket(s)) < 2.1)
       shot(s, q, { move: v(), shoot: true, sprint: true }, false, true);
@@ -189,7 +217,7 @@ export function bounce(s: Court) {
     u.z *= 0.77;
   }
 }
-export function scramble(s: Court, f: Extract<Flight, { kind: 'loose' }>) {
+export function scramble(s: Court, f: Extract<Flight, { kind: 'loose' }>, users: Inputs = {}) {
   const r = s.simulation;
   bounce(s);
   f.age++;
@@ -232,6 +260,26 @@ export function scramble(s: Court, f: Extract<Flight, { kind: 'loose' }>) {
       log(s, 'steal', find(s, f.tip) ?? winner, 'Steal');
       flash(s, 'Steal', 'blue', winner.id);
     }
+    const catchPoint = { ...s.ball.position };
     take(s, winner);
+    const b = body(s, winner);
+    b.catch = { at: catchPoint, tick: s.tick };
+    s.ball.position = catchPoint;
+    const input = users[winner.id];
+    const putback =
+      f.rebound &&
+      winner.side === p.side &&
+      dist(winner.position, basket(s)) < 1.9 &&
+      catchPoint.y > 1.74 &&
+      (winner.action?.jumpHeight ?? 0) > 0.12;
+    if (
+      putback &&
+      (input
+        ? input.sprint && s.tick - b.jump < 29
+        : winner.profile.ratings.finishing >= 78 && random(s) < 0.43)
+    ) {
+      b.board = s.tick;
+      shot(s, winner, { move: v(), sprint: true, shoot: true }, false, true);
+    }
   } else if (f.age > 210) stop(s, other(f.touched), 'check');
 }

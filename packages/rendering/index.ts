@@ -10,7 +10,7 @@ import { createCanvasFallback } from './fallback.ts';
 import { makeGameCamera } from './camera.ts';
 import { motionEvents } from './motion.ts';
 
-export type Camera = 'broadcast' | '2k' | 'baseline' | 'courtside' | 'player' | 'cinematic';
+export type Camera = 'broadcast' | '2k' | 'baseline' | 'courtside' | 'player' | 'cinematic' | 'rim' | 'track';
 export type Quality = 'low' | 'high';
 export type RendererOptions = { quality?: Quality; camera?: Camera };
 export type RenderHints = { passTargetId?: string };
@@ -190,7 +190,7 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
   function setQuality(next: Quality) {
     quality = next;
     webgl.shadowMap.enabled = quality === 'high';
-    const size = 1024;
+    const size = quality==='high'?2048:1024;
     if (key.shadow.mapSize.x !== size) {
       key.shadow.mapSize.set(size, size);
       key.shadow.map?.dispose();
@@ -203,7 +203,9 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
     const width = container.clientWidth;
     const height = container.clientHeight;
     if (width === 0 || height === 0) return false;
-    const ratio = Math.min(window.devicePixelRatio || 1, quality === 'high' ? 1.25 : 1);
+    const pixels=width*height;
+    const budget=quality==='high'?3100000:1300000;
+    const ratio = Math.min(window.devicePixelRatio || 1,quality==='high'?2:1.6,Math.max(.82,Math.sqrt(budget/pixels)));
     if (width !== lastWidth || height !== lastHeight || ratio !== lastRatio) {
       webgl.setPixelRatio(ratio);
       webgl.setSize(width, height, false);

@@ -43,7 +43,7 @@ export function control(v: unknown): v is Control {
     if (key === 'screenMode' && ['roll','fade'].includes(String(value))) continue;
     if (key === 'targetId' && id(value)) continue;
     if (key === 'dribbleDir' && record(value) && num(value.x, -1, 1) && num(value.z, -1, 1)) continue;
-    if (['sprint','shoot','pass','contest','handsUp','steal','screen','dribble','pumpFake','callScreen','callPass','intenseD','postUp'].includes(key) && typeof value === 'boolean') continue;
+    if (['sprint','shoot','pass','contest','handsUp','steal','screen','dribble','pumpFake','callScreen','callPass','callCut','intenseD','postUp'].includes(key) && typeof value === 'boolean') continue;
     return false;
   }
   return true;

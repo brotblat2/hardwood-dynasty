@@ -55,12 +55,19 @@ export type PlayerAction = {
   deadDribble?: boolean;
   postUp?: boolean;
   hotStreak?: number;
+  burst?: number;
+  assignment?: string;
+  receive?: Vec3;
+  catchPhase?: number;
+  landing?: number;
+  celebrate?: 'three' | 'dunk';
 };
 export type ShotTimingGrade = 'Green' | 'Excellent' | 'Slightly Early' | 'Slightly Late' | 'Early' | 'Late';
 export type ContestLevel = 'Wide Open' | 'Open' | 'Light' | 'Tight' | 'Smothered';
 export type ShotFeedback = {
   playerId: string; tick: number; timing: ShotTimingGrade; contest: ContestLevel;
   style: string; grade: number; green?: boolean; bank?: boolean;
+  releaseMs?: number; assisted?: boolean; distance?: number;
   contestPct?: number; rhythm?: boolean; greenWindow?: number;
 };
 export type ShotMeterState = {
@@ -81,7 +88,7 @@ export type Control = {
   passType?: PassType; contest?: boolean; handsUp?: boolean; steal?: boolean;
   screen?: boolean; dribble?: boolean; timeout?: boolean; substituteId?: string;
   shotType?: ShotType;
-  pumpFake?: boolean; callScreen?: boolean; callPass?: boolean;
+  pumpFake?: boolean; callCut?: boolean; callScreen?: boolean; callPass?: boolean;
   intenseD?: boolean; postUp?: boolean; dribbleDir?: Vec2;
   offensePlay?: OffensePlay; defenseScheme?: DefenseScheme; screenMode?: ScreenMode;
 };
@@ -112,6 +119,8 @@ export type GameState = {
   teamFouls?: [number, number]; freeThrow?: FreeThrowState | null; shotFeedback?: ShotFeedback | null;
   shotMeter?: ShotMeterState | null;
   callout?: GameCallout | null;
+  playGuide?: { id: string; to: Vec2; kind: 'Cut' | 'Pick' | 'Roll' | 'Fade'; side: Side; set?: boolean };
+  rimHit?: { tick: number; speed: number; board: boolean };
   offensePlay?: [OffensePlay, OffensePlay]; defenseScheme?: [DefenseScheme, DefenseScheme];
   screenMode?: [ScreenMode, ScreenMode];
 };

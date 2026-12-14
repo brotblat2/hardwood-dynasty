@@ -31,6 +31,7 @@ export const DEFAULT_KEYBOARD_BINDINGS = {
   lobPass: ['KeyI'],
   flashyPass: ['KeyO'],
   screen: ['KeyG'],
+  callCut: ['KeyB'],
   toggleScreenMode: ['KeyF'],
   switchPlayer: ['KeyQ'],
   callPlay: ['KeyR'],
@@ -89,7 +90,8 @@ export function formatKeyboardHints(bindings: Partial<KeyboardBindings> = DEFAUL
     ['Dribble / Steal (Def)', `${formatKeys(b.dribble)} (cut across your body to cross over)`],
     ['Post-Up / Tight D / Box Out', `${formatKeys(b.intenseD)} (Off = Post-Up · Def = Tight D · Loose = Box Out)`],
     ['Hands-Up Contest (Def)', `${formatKeys(b.handsUp)} (Feet planted, no pump-fake bite)`],
-    ['Call Screen / Box Out', formatKeys(b.screen)],
+    ['Call screen · tap again to slip', formatKeys(b.screen)],
+    ['Send highlighted player to the rim', formatKeys(b.callCut)],
     ['Toggle Pick Roll / Fade', formatKeys(b.toggleScreenMode)],
     ['Bounce / Lob / Flashy', `${formatKeys(b.bouncePass)} / ${formatKeys(b.lobPass)} / ${formatKeys(b.flashyPass)}`],
     ['Icon Pass', `${formatKeys(b.iconPass)}, then 1–4`],
@@ -101,7 +103,7 @@ export function formatKeyboardHints(bindings: Partial<KeyboardBindings> = DEFAUL
 export const KEYBOARD_HINTS = [
   ['Move', 'WASD or Arrows'], ['Sprint', 'Shift'], ['Shoot / Block / Rebound', 'Left click / Space'],
   ['Pass / Switch (Def)', 'Right click / E / J'], ['Dribble / Steal (Def)', 'K (Aim Move)'],
-  ['Post-Up / Tight D / Box Out', 'L'], ['Hands-Up Contest (Def)', 'H'], ['Call Screen / Box Out', 'G'],
+  ['Post-Up / Tight D / Box Out', 'L'], ['Hands-Up Contest (Def)', 'H'], ['Call Screen / Box Out', 'G'], ['Call cut', 'B'],
   ['Toggle Roll / Fade', 'F'], ['Bounce / Lob / Flashy', 'U / I / O'], ['Icon Pass', 'Tab, then 1–4'],
   ['Cycle Play / Defense', 'R'], ['Optional (Switch/Fake/Block/Steal)', 'Q / V / C / X'],
 ] as const;
@@ -112,7 +114,7 @@ export const GAMEPAD_HINTS = [
   ['Icon Pass', 'View/Back, then X / B / Y / A'], ['Post-Up / Intense-D / Box Out', 'LT / L2'],
   ['Hands-Up Contest (Def)', 'Hold Right Stick (No fly-by)'], ['Jump Block / Rebound', 'Y / Triangle'],
   ['Steal / Pump fake', 'B / Circle'], ['Switch player', 'LB / L1 or A (Def)'],
-  ['Screen / Box Out', 'RB / R1'], ['Dribble move', 'Flick Right Stick or R3'], ['Play / scheme', 'Start / Menu'],
+  ['Cut to basket', 'Y / Triangle on offense'], ['Screen / Box Out', 'RB / R1'], ['Dribble move', 'Flick Right Stick or R3'], ['Play / scheme', 'Start / Menu'],
 ] as const;
 
 export function limitMove(x: number, z: number): Vec2 {
@@ -239,7 +241,7 @@ export function deriveShotType(
 const passActions = ['flashyPass', 'lobPass', 'bouncePass', 'pass'] as const;
 type PassAction = (typeof passActions)[number];
 const heldActions = ['sprint', 'contest', 'handsUp', 'steal', 'screen', 'dribble', 'intenseD'] as const;
-const tapActions = ['switchPlayer', 'pumpFake', 'iconPass', 'callPlay', 'toggleScreenMode'] as const;
+const tapActions = ['callCut', 'switchPlayer', 'pumpFake', 'iconPass', 'callPlay', 'toggleScreenMode'] as const;
 const bufferedActions = [...passActions, ...tapActions, ...heldActions] as const;
 type BufferedAction = (typeof bufferedActions)[number];
 const slotCodes = ['Digit1', 'Digit2', 'Digit3', 'Digit4'] as const;
@@ -462,6 +464,7 @@ export function createInputState(initialBindings: Partial<KeyboardBindings> = DE
         pass: !!pass,
         passType: pass && (pass.action === 'flashyPass' ? 'flashy' : pass.action === 'lobPass' ? 'lob' : pass.action === 'bouncePass' ? 'bounce' : 'chest'),
         passAim: pass && Math.hypot(passAim.x, passAim.z) >= PASS_AIM_MINIMUM ? passAim : undefined,
+        ...(takePress(['callCut']) ? { callCut: true } : {}),
         switchPlayer: !!takePress(['switchPlayer']),
         pumpFake: !!takePress(['pumpFake']),
         iconPassToggle: !!takePress(['iconPass']),

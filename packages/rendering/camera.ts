@@ -13,15 +13,25 @@ export function makeGameCamera(camera: PerspectiveCamera) {
   let confirmedAttack = 1;
   let flipHold = 0;
   let camAngle = 0;
+  let zoomDrive = 0;
+  let lens = 43;
 
   return function placeCamera(state: GameState, view: Camera, selectedId: string | undefined, dt: number) {
     const half = state.config.halfCourt === true;
-    const actor=state.players.find(p=>p.id===state.ball.ownerId);
-    const { x, z } = actor?.position ?? state.ball.position;
+    const actor = state.players.find((p) => p.id === state.ball.ownerId);
+    const at = actor?.position ?? state.ball.position;
+    const x = at.x + (actor?.velocity.x ?? 0) * 0.075;
+    const z = at.z + (actor?.velocity.z ?? 0) * 0.065;
     const zoom = Math.max(1, Math.min(2.15, 1.29 / camera.aspect));
     const direction = half ? 1 : attackSign(state.possession);
-    const center = half ? MathUtils.clamp(6.7 + (x - 6.7) * .31, 5.6, 8.8) : MathUtils.clamp(x * .65 + direction * 3.12, -8.45, 8.45);
-    const reset = Math.abs(state.tick-lastTick)>28 || state.tick < lastTick || lastView !== view || lastAspect !== camera.aspect;
+    const center = half
+      ? MathUtils.clamp(6.7 + (x - 6.7) * 0.31, 5.6, 8.8)
+      : MathUtils.clamp(x * 0.65 + direction * 3.12, -8.45, 8.45);
+    const reset =
+      Math.abs(state.tick - lastTick) > 28 ||
+      state.tick < lastTick ||
+      lastView !== view ||
+      lastAspect !== camera.aspect;
     const rawTarget = direction;
     if (reset || state.phase === 'dead') {
       confirmedAttack = rawTarget;
@@ -38,6 +48,7 @@ export function makeGameCamera(camera: PerspectiveCamera) {
     const desiredAngle = confirmedAttack > 0 ? 0 : Math.PI;
     if (reset) {
       camAngle = desiredAngle;
+      zoomDrive = 0;
     } else {
       camAngle += (desiredAngle - camAngle) * (1 - Math.exp(-dt * 5.7));
     }
@@ -45,7 +56,7 @@ export function makeGameCamera(camera: PerspectiveCamera) {
 
     let fov = 38;
     if (state.freeThrow && view !== 'player' && view !== 'cinematic') {
-      const shooter = state.players.find(player => player.id === state.freeThrow!.shooterId);
+      const shooter = state.players.find((player) => player.id === state.freeThrow!.shooterId);
       if (shooter) {
         const ftAttack = half ? 1 : attackSign(shooter.side);
         const rimX = ftAttack * 12.65;
@@ -64,21 +75,71 @@ export function makeGameCamera(camera: PerspectiveCamera) {
     } else if (view === '2k') {
       // Follow the lead shoulder. Anchor to the body, never the bouncing
       // dribble, so the view stays level during crossovers and hesitations.
-      const dirX=Math.cos(camAngle), orbitZ=Math.sin(camAngle);
-      const narrow=camera.aspect<.92;
-      const depth=confirmedAttack*x;
-      const focus=MathUtils.clamp(depth+3.26,-8.84,9.57);
-      const mid=confirmedAttack*focus;
-      const lateral=MathUtils.clamp(z*(narrow?.54:.27),-3.58,3.58);
-      const distance=(narrow?17.45:11.67)*Math.max(1,Math.min(1.21,1.4/camera.aspect));
-      const height=(narrow?14.2:7.69)*Math.max(1,Math.min(1.18,1.24/camera.aspect));
-      target.set(mid,1.01,lateral);
-      position.set(mid-dirX*distance,height+orbitZ*3.25,
-        lateral+dirX*(narrow?.38:1.92)+orbitZ*distance);
-      fov=narrow?53:43;
+      const dirX = Math.cos(camAngle),
+        orbitZ = Math.sin(camAngle);
+      const narrow = camera.aspect < 0.92;
+      const depth = confirmedAttack * x;
+      const isShot = state.ball.kind === 'shot';
+      const near = MathUtils.smoothstep(depth, 6.6, 11.9) * (1 - MathUtils.smoothstep(Math.abs(z), 2.8, 6.4));
+      const push = state.config.mode === 'practice' ? 0.48 : near;
+      zoomDrive += (push - zoomDrive) * (1 - Math.exp(-dt * (isShot ? 3.8 : 5.7)));
+      const focus = MathUtils.clamp(depth + 2.93, -8.84, 9.43 + 0.46 * zoomDrive);
+      const mid = confirmedAttack * focus;
+      const lateral = MathUtils.clamp(z * (narrow ? 0.54 : 0.32), -3.58, 3.58);
+      const distance =
+        (narrow ? 17.45 - zoomDrive * 1.3 : 11.38 - zoomDrive * 0.94) *
+        Math.max(1, Math.min(1.21, 1.4 / camera.aspect));
+      const height =
+        (narrow ? 13.6 - zoomDrive * 1.18 : 7.19 - zoomDrive * 1.28) *
+        Math.max(1, Math.min(1.18, 1.24 / camera.aspect));
+      target.set(
+        mid,
+        0.93 + zoomDrive * 0.26 + (isShot ? MathUtils.clamp((state.ball.position.y - 2) * 0.117, 0, 0.4) : 0),
+        lateral,
+      );
+      position.set(
+        mid - dirX * distance,
+        height + orbitZ * 3.25,
+        lateral + dirX * (narrow ? 0.38 : 1.92) + orbitZ * distance,
+      );
+      fov = narrow ? 54 : 43;
+    } else if (view === 'track') {
+      // A sideline camera keeps the handler and the next basketball
+      // action together, then pans up on the shot.
+      const line = direction;
+      const follow = state.ball.kind === 'shot';
+      const aim = (follow ? 0.34 : 0.21) * MathUtils.clamp(camera.aspect, 0.4, 1);
+      const tx = x + MathUtils.clamp((12.65 * line - x) * aim, -2.8, 2.8);
+      const ty = follow ? MathUtils.clamp(state.ball.position.y * 0.74 + 0.5, 1.45, 3.6) : 1.27;
+      const length = MathUtils.clamp(Math.abs(12.65 * line - x) * 0.32 + 5.85, 6, 10.2) * zoom;
+      target.set(tx, ty, z * 0.77);
+      position.set(
+        tx - line * length * 0.54,
+        2.03 + length * 0.145 + Math.sin(state.tick * 0.011) * 0.25,
+        z * 0.77 + line * length * 0.86,
+      );
+      fov = 45;
+    } else if (view === 'rim') {
+      const hoopX = 12.65 * direction;
+      const standoff = Math.max(1, 1.04 / camera.aspect);
+      const depth = MathUtils.clamp(Math.abs(x - hoopX), 0, 19);
+      // Stay close to the rim. A wider standoff on tall screens
+      // accommodates the takeoff instead of panning off the basket.
+      const reach = Math.min(4, depth);
+      target.set(
+        hoopX - direction * reach * 0.35,
+        2.11 + MathUtils.clamp((state.ball.position.y - 1.8) * 0.18, 0, 0.64),
+        MathUtils.clamp(z * 0.27, -1, 1),
+      );
+      position.set(
+        hoopX - direction * 0.78,
+        4.43 + 0.12 * reach,
+        direction * (4.72 + reach * 0.19) * standoff,
+      );
+      fov = 58;
     } else if (view === 'baseline') {
       // Keep the viewing axis stable when a pass or dribble crosses midcourt.
-      const team = state.players.find(player => player.id === selectedId)?.side ?? 0;
+      const team = state.players.find((player) => player.id === selectedId)?.side ?? 0;
       const end = half ? -1 : -attackSign(team);
       target.set(half ? center : center * 0.85, 0.72, z * 0.14);
       position.set(target.x + end * 18.8 * zoom, 10.6 * zoom, 6.2 * zoom);
@@ -88,7 +149,9 @@ export function makeGameCamera(camera: PerspectiveCamera) {
       position.set(center + 1.8, 5.1 * zoom, 14.8 * zoom + z * 0.16);
       fov = 44;
     } else if (view === 'player') {
-      const active = state.players.find((player) => player.id === selectedId) ?? state.players.find((player) => player.id === state.ball.ownerId);
+      const active =
+        state.players.find((player) => player.id === selectedId) ??
+        state.players.find((player) => player.id === state.ball.ownerId);
       const px = active?.position.x ?? x;
       const pz = active?.position.z ?? z;
       // Track from behind the player towards the hoop (or ballhandler on defense).
@@ -128,10 +191,16 @@ export function makeGameCamera(camera: PerspectiveCamera) {
       const ev = state.events[i];
       const age = state.tick - ev.tick;
       if (age >= 14) break;
-      if (ev.type === 'block') { impactAge = age; break; }
+      if (ev.type === 'block') {
+        impactAge = age;
+        break;
+      }
       if (ev.type === 'score') {
-        const dunkShot = state.events.slice(Math.max(0, i - 10), i).some(s => s.type === 'shot' && s.playerId === ev.playerId && s.detail?.startsWith('Dunk'));
-        if (dunkShot) { impactAge = age; break; }
+        const dunkShot = ev.detail === 'Dunk';
+        if (dunkShot) {
+          impactAge = age;
+          break;
+        }
       }
     }
     if (impactAge < 14) {
@@ -140,11 +209,36 @@ export function makeGameCamera(camera: PerspectiveCamera) {
       position.y += Math.cos(state.tick * 3.4) * mag;
     }
 
-    const settle = reset ? 1 : 1 - Math.exp(-dt * (view === 'player' ? 8.5 : view==='2k'?7.25:5.2));
-    if (!reset && impactAge >= 14 && camera.fov === fov && camera.position.distanceToSquared(position) < 0.000004 && look.distanceToSquared(target) < 0.000004) return;
+    const settle = reset
+      ? 1
+      : 1 - Math.exp(-dt * (view === 'player' || view === 'track' ? 9 : view === '2k' ? 8.6 : 5.2));
+    // Retain radius during a turnover. Lerp along a chord otherwise drags
+    // the camera through the paint during the 180 degree change of ends.
+    if (view === '2k' && !reset && !state.freeThrow && Math.abs(desiredAngle - camAngle) > 0.012) {
+      const radius = Math.hypot(position.x - target.x, position.z - target.z);
+      const dx = position.x - target.x,
+        dz = position.z - target.z;
+      const phi = Math.atan2(dz, dx);
+      const radius0 = Math.hypot(camera.position.x - look.x, camera.position.z - look.z);
+      const next = MathUtils.lerp(radius0, radius, settle);
+      camera.position.x = look.x + Math.cos(phi) * next;
+      camera.position.z = look.z + Math.sin(phi) * next;
+    }
+    lens = reset ? fov : MathUtils.lerp(lens, fov, settle);
+    if (Math.abs(lens - fov) < 0.001) lens = fov;
+    if (
+      !reset &&
+      impactAge >= 14 &&
+      camera.fov === fov &&
+      camera.position.distanceToSquared(position) < 0.000004 &&
+      look.distanceToSquared(target) < 0.000004
+    ) {
+      lastTick = state.tick;
+      return;
+    }
     camera.position.lerp(position, settle);
     look.lerp(target, settle);
-    camera.fov = fov;
+    camera.fov = lens;
     camera.lookAt(look);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();

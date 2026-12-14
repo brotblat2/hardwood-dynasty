@@ -412,7 +412,7 @@ function PlayerCard({ player, close }: { player: Player; close(): void }) {
 
 const keyboardLabels: Record<keyof KeyboardBindings, string> = {
   up: 'Move up', down: 'Move down', left: 'Move left', right: 'Move right',
-  shoot: 'Shoot / Block / Rebound', pumpFake: 'Pump fake', pass: 'Pass / Switch (Def)', bouncePass: 'Bounce pass', lobPass: 'Lob pass',
+  shoot: 'Shoot / Block / Rebound', pumpFake: 'Pump fake', callCut: 'Call cut', pass: 'Pass / Switch (Def)', bouncePass: 'Bounce pass', lobPass: 'Lob pass',
   flashyPass: 'Flashy pass', iconPass: 'Icon pass', sprint: 'Sprint', contest: 'Jump / Block', handsUp: 'Hands-up contest', steal: 'Steal', screen: 'Call Screen / Box Out',
   toggleScreenMode: 'Toggle Roll / Fade', dribble: 'Dribble / Steal (Def)', intenseD: 'Post-Up / Tight D', switchPlayer: 'Switch player', callPlay: 'Cycle play / defense',
 };

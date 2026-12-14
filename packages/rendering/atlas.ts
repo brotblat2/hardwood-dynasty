@@ -8,7 +8,7 @@ function load(url: string) {
   return img;
 }
 
-export const patrons = load('/arena/seating.webp');
+export const patrons = load('/arena/seating.webp?v=2');
 export const faces = load('/arena/portraits.webp');
 export function decoded(img?: HTMLImageElement): img is HTMLImageElement {
   return !!img && img.complete && img.naturalWidth > 0;

@@ -1,167 +1,177 @@
-import { decoded, patrons } from './atlas.ts';
 import type { Team } from '../contracts/index.ts';
 import { seededRandom } from './court.ts';
+import { decoded, patrons } from './atlas.ts';
 
-// Cached grandstand art for browsers using the software renderer. Sections
-// are projected independently along all four edges of the playing surface.
-export function grandstand(team?: Team) {
-  const sheet = document.createElement('canvas');
-  sheet.width = 2048;
-  sheet.height = 690;
-  const c = sheet.getContext('2d')!,
-    rng = seededRandom(1948);
-  const main = team?.color ?? '#23629b',
-    trim = team?.accent ?? '#ff7637';
-  const tops = [
-    main,
-    main,
-    '#d9dee2',
-    '#f7f6f2',
-    '#99999b',
-    '#405c71',
-    '#282c36',
-    '#272a2b',
-    '#374253',
-    trim,
-    '#151b29',
-  ];
-  const skins = ['#744632', '#d09976', '#a3684d', '#673e30', '#ddb095', '#c69474'];
-  const pick = (colors: string[]) => colors[Math.floor(rng() * colors.length)];
-  const rect = (color: string, x: number, y: number, w: number, h: number) => {
-    c.fillStyle = color;
-    c.fillRect(x, y, w, h);
-  };
-  const oval = (color: string, x: number, y: number, w: number, h: number) => {
-    c.beginPath();
-    c.fillStyle = color;
-    c.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
-    c.fill();
-  };
-  rect('#0b1423', 0, 0, 2048, 690);
-  if (decoded(patrons)) {
-    const photo = patrons;
-    const tier = (y: number, height: number, count: number, offset: number) => {
-      const width = 2048 / count;
-      for (let col = 0; col < count; col++) {
-        const x = col * width;
-        c.save();
-        c.translate(x + width / 2, y);
-        if (col % 2) c.scale(-1, 1);
-        const sw = Math.floor(photo.width * .425);
-        const sx = Math.floor((offset + col * .217) % .56 * photo.width);
-        c.drawImage(photo, sx, 0, sw, photo.height, -width / 2, 0, width + 1, height);
-        // Aisle with concrete treads, small step lights and hand rails.
-        const stair = -width / 2;
-        rect('#111720', stair, 0, 39, height);
-        for (let j=0; j<20; j++){
-          const step = Math.floor(height * j / 20);
-          rect('#303947',stair,step,39,4);
-          rect('#a8a9ac',stair,step,39,1);
-          if (j%2) rect('#ffeac6',stair+3,step+1,6,2);
+// Shared metric layout for WebGL and Canvas. The eight sections meet at
+// mitred corners. The seat pitch stays constant as the upper rows widen.
+export type Fan = {
+  x: number; z: number; tile: number; width: number; height: number;
+  phase: number; brightness: number; energy: number;
+};
+export type Row = {
+  d: number; y: number; half: number; fans: Fan[]; aisles: number[];
+};
+export type Section = {
+  x: number; z: number; nx: number; nz: number; half: number;
+  rows: Row[]; panels: number;
+};
+
+const flare = Math.tan(Math.PI / 8);
+export function span(section: Section, d: number) {
+  return section.half + d * flare;
+}
+
+export function point(s: Section, d: number, u: number, y: number): [number, number, number] {
+  return [s.x + d * s.nx - u * s.nz, y, s.z + d * s.nz + u * s.nx];
+}
+
+export const ribbons = [
+  { depth: 0, y: 0, height: .88 },
+  { depth: 9.71, y: 5.83, height: 1.07 },
+];
+export const rowDepth = .79;
+export const lowerRows = 12;
+
+export function seatingPlan(seed = 1876): Section[] {
+  const rng = seededRandom(seed);
+  const sections: Section[] = [];
+  const occupied: Fan[][] = Array.from({ length: 64 }, () => []);
+  function cast(x: number, z: number) {
+    // Check across section boundaries too. Spectators with arms up are
+    // particularly noticeable, so reserve more room between those poses.
+    let best = 0, bestDistance = -1;
+    for (let tries = 0; tries < 40; tries++) {
+      const tile = Math.floor(rng() * (rng() < .35 ? 64 : 56));
+      let distance = Infinity;
+      for (const f of occupied[tile]) {
+        distance = Math.min(distance, (f.x - x) ** 2 + (f.z - z) ** 2);
+      }
+      if (distance > (tile === 27 || tile === 31 || tile >= 56 ? 25 : 11.56)) return tile;
+      if (distance > bestDistance) { best = tile; bestDistance = distance; }
+    }
+    return best;
+  }
+  const length = 17.3, width = 10.5, bevel = 1.9;
+  for (let i = 0; i < 8; i++) {
+    const angle = i * Math.PI / 4;
+    const nx = Math.cos(angle), nz = Math.sin(angle);
+    const corner = i % 2 === 1;
+    const x = corner ? Math.sign(nx) * (length - bevel / 2) : length * nx;
+    const z = corner ? Math.sign(nz) * (width - bevel / 2) : width * nz;
+    const half = corner ? bevel / Math.SQRT2 : i % 4 === 0 ? width - bevel : length - bevel;
+    const section: Section = { x, z, nx, nz, half, rows: [], panels: corner ? 1 : i % 4 === 0 ? 2 : 4 };
+    sections.push(section);
+
+    for (let j = 0; j < 25; j++) {
+      const upper = j >= lowerRows;
+      const level = upper ? j - lowerRows : j;
+      const d = (upper ? 10.49 : .68) + level * rowDepth;
+      const y = (upper ? 6.96 : .18) + level * (upper ? .49 : .404);
+      const w = span(section, d);
+      const row: Row = { d, y, half: w, fans: [], aisles: [] };
+      const blocks = corner ? (upper ? 2 : 1) : (i % 4 === 0 ? 3 : 4) + (upper ? 1 : 0);
+      const pitch = 2 * w / blocks;
+      for (let b = 0; b < blocks; b++) {
+        const start = b * pitch - w;
+        const left = start + (b === 0 ? .13 : .58);
+        const right = start + pitch - (b === blocks - 1 ? .13 : .58);
+        if (b !== 0) row.aisles.push(start);
+        const count = Math.max(1, Math.round((right - left) / .644));
+        for (let seat = 0; seat < count; seat++) {
+          const u = left + (seat + .5 + (rng() - .5) * .088) * (right - left) / count;
+          const [fx,,fz] = point(section, d + (rng() - .5) * .115, u, y);
+          const tile = cast(fx, fz);
+          const raised = tile === 27 || tile === 31 || tile >= 56;
+          const h = (raised ? 1.56 : 1.355) + rng() * .193;
+          const glow = (.88 + .12 * Math.cos(u * .77 + i)) * (.81 + rng() * .35);
+          const light = upper ? .405 - level * .017 : .837 - level * .033;
+          const fan = {
+            x: fx, z: fz, tile, height: h,
+            width: (rng() > .5 ? 1 : -1) * (.908 + rng() * .11),
+            phase: rng() * Math.PI * 2,
+            energy: raised ? 1 : Math.pow(rng(), 1.8),
+            brightness: Math.min(1, glow * light),
+          };
+          occupied[tile].push(fan);
+          row.fans.push(fan);
         }
-        rect('#81898d',stair+20,0,2,height);
-        rect('#10141a',stair+22,0,2,height);
-        c.restore();
       }
-    };
-    tier(0,202,6,.1);
-    tier(236,385,4,.35);
-    const lights = c.createLinearGradient(0,0,2048,0);
-    for (let i=0; i<=16; i++) lights.addColorStop(i/16,i%2?'#10193700':'#070b1b65');
-    c.fillStyle=lights;
-    c.fillRect(0,0,2048,615);
-  } else for (let row = 0; row < 21; row++) {
-    const y = 13 + row * 26 + (row >= 7 ? 55 : 0);
-    rect('#394355', 0, y + 15, 2048, 3);
-    for (let col = 0; col < 64; col++) {
-      const x = col * 32 + 16 + (rng() - 0.5) * 7;
-      if (col % 16 === 0 || col % 16 === 15) {
-        rect('#212c3d', col * 32, y - 9, 32, 26);
-        rect('#8897ac', col * 32, y + 7, 32, 2);
-        if (col % 16 === 0) rect('#ffedbe', col * 32 + 5, y + 4, 5, 3);
-        continue;
-      }
-      const y0 = y + rng() * 8;
-      rect('#0e1927', x - 14, y0, 28, 28);
-      if (rng() < 0.04) continue;
-      const shirt = pick(tops),
-        skin = pick(skins),
-        hair = pick(['#1d181a', '#583827', '#231c1a', '#b48958']);
-      const w = 10 + rng() * 4;
-      oval(shirt, x, y0 + 16, w, 11);
-      rect(shirt, x - w, y0 + 17, w * 2, 13);
-      rect('#00000044', x - w, y0 + 16, 4, 14);
-      rect('#00000033', x + w - 5, y0 + 15, 5, 15);
-      rect(skin, x - 3, y0, 6, 10);
-      oval(skin, x, y0, 6, 8);
-      oval('#04080d33', x + 2, y0 + 3, 4, 5);
-      if (rng() > 0.1) oval(hair, x, y0 - 5, 6.4, 3 + rng() * 2);
-      if (rng() < 0.2) {
-        rect(main, x - 6, y0 - 7, 12, 5);
-        rect(trim, x - 7, y0 - 3, 15, 1);
-      }
-      if (rng() < 0.31) {
-        c.fillStyle = '#f8f7ff';
-        c.font = 'bold 10px Arial';
-        c.textAlign = 'center';
-        c.fillText(String(1 + Math.floor(rng() * 41)), x, y0 + 24);
-      }
-      if (rng() < 0.2) rect(skin, x + 7, y0 + 17, 4, 10);
+      section.rows.push(row);
     }
   }
-  const shade = c.createLinearGradient(0, 0, 0, 690);
-  shade.addColorStop(0, '#030717ef');
-  shade.addColorStop(0.4, '#04091cbb');
-  shade.addColorStop(0.87, '#050d205c');
-  shade.addColorStop(1, '#04091a65');
+  return sections;
+}
+
+// Color the bright fan shirts for the home market. Limit changes to known
+// garments and their color ranges to preserve faces and other details.
+export function fanSheet(team?: Team) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 1792;
+  const c = canvas.getContext('2d')!;
+  if (!decoded(patrons)) return canvas;
+  c.drawImage(patrons, 0, 0, canvas.width, canvas.height);
+  if (!team) return canvas;
+  const color = parseInt(team.color.replace('#', ''), 16);
+  const trim = parseInt(team.accent.replace('#', ''), 16);
+  for (const tile of [1, 6, 10, 13, 17, 22, 27, 31, 38, 54, 58, 61]) {
+    const ox = tile % 8 * 160, oy = Math.floor(tile / 8) * 224 + 46;
+    const image = c.getImageData(ox, oy, 160, 90);
+    const rgb = image.data;
+    const dye = tile === 6 || tile === 17 || tile === 54 ? trim : color;
+    const blue = tile === 10 || tile === 22 || tile === 27;
+    for (let p = 0; p < rgb.length; p += 4) {
+      const r = rgb[p], g = rgb[p + 1], b = rgb[p + 2];
+      const chroma = blue ? b - r : (tile === 58 ? r - g : r - b);
+      const strength = Math.min(1, Math.max(0, (chroma - 65) / 58));
+      if (!strength || (!blue && b > (r * .32))) continue;
+      const luma = Math.max(r, g, b) / 230;
+      for (let k = 0; k < 3; k++) {
+        const target = ((dye >> (16 - k * 8)) & 255) * .92 + 18;
+        rgb[p + k] += (target * luma - rgb[p + k]) * strength;
+      }
+    }
+    c.putImageData(image, ox, oy);
+  }
+  return canvas;
+}
+
+export function ledPanel(team?: Team, upper = false) {
+  const board = document.createElement('canvas');
+  board.width = 1024;
+  board.height = 112;
+  const c = board.getContext('2d')!;
+  const trim = team?.accent ?? '#ff7637';
+  c.fillStyle = '#08111d';
+  c.fillRect(0, 0, 1024, 112);
+  c.fillStyle = team?.color ?? '#20578f';
+  c.fillRect(0, 9, 1024, 94);
+  const shade = c.createLinearGradient(0, 9, 0, 103);
+  shade.addColorStop(0, '#a5dfff22');
+  shade.addColorStop(.54, '#07172c45');
+  shade.addColorStop(1, '#040d1fb0');
   c.fillStyle = shade;
-  c.fillRect(0, 0, 2048, 690);
-  for (let i = 0; i < 135; i++) {
-    const x = rng() * 2048,
-      y = rng() * 510;
-    rect('#bde4ffb5', x, y, 2, 2);
-    if (i % 7 === 0) {
-      const g = c.createRadialGradient(x, y, 0, x, y, 17);
-      g.addColorStop(0, '#ddf3ffda');
-      g.addColorStop(0.2, '#94d5ff47');
-      g.addColorStop(1, '#2382ef00');
-      c.fillStyle = g;
-      c.fillRect(x - 17, y - 17, 34, 34);
+  c.fillRect(0, 9, 1024, 94);
+  c.fillStyle = trim;
+  c.fillRect(0, 96, 1024, 5);
+  c.fillStyle = '#eefaff';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.font = 'italic 900 46px Arial';
+  c.shadowColor = '#d1edff';
+  c.shadowBlur = 4;
+  c.fillText('HARDWOOD DYNASTY', 249, 54, 433);
+  c.fillText((upper ? team?.name ?? 'DYNASTY' : team?.city ?? 'HOME COURT').toUpperCase(), 762, 54, 414);
+  c.shadowBlur = 0;
+  c.transform(1, 0, -.27, 1, 0, 0);
+  for (const x of [510, 1019]) {
+    for (const delta of [-13, 0, 13]) {
+      c.fillStyle = delta ? trim : 'white';
+      c.fillRect(x + delta, 24, 7, 58);
     }
   }
-  const ribbon = (y: number, h: number, word: string) => {
-    rect('#070e18', 0, y - 9, 2048, h + 20);
-    rect(main, 0, y, 2048, h);
-    const sheen=c.createLinearGradient(0,y,0,y+h);
-    sheen.addColorStop(0, '#5485cf41');
-    sheen.addColorStop(.48, '#03153540');
-    sheen.addColorStop(1,'#01071b9f');
-    c.fillStyle=sheen;
-    c.fillRect(0,y,2048,h);
-    rect('#ffffffa9', 0, y, 2048, 2);
-    rect(trim, 0, y + h - 4, 2048, 4);
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.font = 'italic 1000 ' + Math.round(h * 0.57) + 'px Arial';
-    for (let i = 0; i < 4; i++) {
-      const x = 256 + i * 512;
-      c.fillStyle = 'white';
-      c.shadowColor = '#cceaff';
-      c.shadowBlur = 5;
-      c.fillText(i % 2 ? word : 'HARDWOOD  DYNASTY', x, y + h * 0.52, 406);
-      c.shadowBlur = 0;
-      for (let j = -1; j <= 1; j++) {
-        c.save();
-        c.translate(x + 247 + j * 13, y + 9);
-        c.transform(1, 0, -0.34, 1, 0, 0);
-        rect(j === 0 ? 'white' : trim, -3, 0, 7, h - 18);
-        c.restore();
-      }
-    }
-    for (let i = 0; i < h; i += 3) rect('#050b1e36', 0, y + i, 2048, 1);
-  };
-  ribbon(203, 36, (team?.name ?? 'DYNASTY').toUpperCase());
-  ribbon(615, 64, (team?.city ?? 'HOME COURT').toUpperCase());
-  for (let x = 0; x < 2048; x += 3) rect('#030c1935',x,615,1,64);
-  return sheet;
+  c.resetTransform();
+  c.fillStyle = '#00102439';
+  for (let y = 8; y <= 100; y += 3) c.fillRect(0, y, 1024, 1);
+  return board;
 }

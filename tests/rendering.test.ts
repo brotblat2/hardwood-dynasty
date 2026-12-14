@@ -9,6 +9,7 @@ import { faceIndex, headGeometry } from '../packages/rendering/anatomy.ts';
 import { makePlayerFactory } from '../packages/rendering/player.ts';
 import { makeArena, makeHoops } from '../packages/rendering/arena.ts';
 import { courtPolish } from '../packages/rendering/polish.ts';
+import { seatingPlan, point, span } from '../packages/rendering/bowl.ts';
 
 function setup() {
   return createLiveGame([demoTeams[0], demoTeams[1]], { seed: 23 }).state;
@@ -60,6 +61,16 @@ test('the full lineup reflects in one pass and restores the main render target',
     const arena = makeArena();
     arena.setTeam(state.teams[0]);
     arena.animate(0, 0, state);
+    const crowd = arena.group.getObjectByName('Spectators') as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+    const count = crowd.geometry.instanceCount;
+    assert.ok(count > 5000);
+    for (const attribute of ['seat', 'sizeAndNormal', 'mood']) {
+      const buffer = crowd.geometry.getAttribute(attribute);
+      assert.equal(buffer.count, count);
+      assert.ok(buffer.array.every(Number.isFinite));
+    }
+    arena.animate(2, .75, state);
+    assert.equal(crowd.material.uniforms.cheer.value, .75);
     makeHoops().animate(state, camera.position);
     let target: THREE.WebGLRenderTarget | null = null;
     let passes = 0;
@@ -99,4 +110,26 @@ test('the full lineup reflects in one pass and restores the main render target',
   } finally {
     Reflect.deleteProperty(globalThis, 'document');
   }
+});
+
+test('the stands wrap the corners without gaps or adjacent copies of a fan', () => {
+  const sections = seatingPlan();
+  const occupants = new Map<number, THREE.Vector2[]>();
+  for (const [i, section] of sections.entries()) {
+    const next = sections[(i + 1) % sections.length];
+    for (const row of section.rows) {
+      const a = new THREE.Vector3(...point(section, row.d, span(section, row.d), row.y));
+      const b = new THREE.Vector3(...point(next, row.d, -span(next, row.d), row.y));
+      assert.ok(a.distanceTo(b) < 1e-6);
+      for (const f of row.fans) {
+        assert.ok(f.tile >= 0 && f.tile < 64);
+        const pos = new THREE.Vector2(f.x, f.z);
+        const others = occupants.get(f.tile) ?? [];
+        assert.ok(others.every(p => p.distanceToSquared(pos) > 9));
+        others.push(pos);
+        occupants.set(f.tile, others);
+      }
+    }
+  }
+  assert.equal(occupants.size, 64);
 });

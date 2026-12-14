@@ -1,5 +1,4 @@
-import { grandstand } from './bowl.ts';
-import { decoded, patrons } from './atlas.ts';
+import { makeCrowd } from './stands.ts';
 import * as THREE from 'three';
 import { COURT } from '../contracts/index.ts';
 import type { GameState, Team } from '../contracts/index.ts';
@@ -172,101 +171,6 @@ export function makeHoops() {
     },
   };
 }
-
-// The first row sits outside the painted apron. Each tier recedes farther
-// from the floor. Inward faces keep a high baseline camera free to dolly out.
-function makeCrowd(stands: THREE.Group) {
-  const section = new THREE.Group();
-  stands.add(section);
-  const material = new THREE.MeshBasicMaterial({
-    map: canvasTexture(grandstand(), 4), toneMapped: false,
-  });
-  const frame = new THREE.MeshStandardMaterial({color:0x131925,roughness:.53,metalness:.25});
-  const rail = new THREE.MeshStandardMaterial({color:0x546374,roughness:.28,metalness:.68});
-  const lighting = new THREE.MeshBasicMaterial({color:0xd9eaff,toneMapped:false});
-  const layout = [
-    [0,0,0],[.12,.075,.09],[.6,5.3,6.28],[.6,5.46,6.46],
-    [.676,5.49,6.96],[.69,5.65,7.1],[1,10.2,11.86],
-  ];
-  const flashes: THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>[]=[];
-  const glow = document.createElement('canvas');
-  glow.width=glow.height=64;
-  const g=glow.getContext('2d')!;
-  const light=g.createRadialGradient(32,32,1,32,32,32);
-  light.addColorStop(0,'#ffffff');
-  light.addColorStop(.12,'#cef0ffef');
-  light.addColorStop(.25,'#89ccff70');
-  light.addColorStop(1,'#5f92ff00');
-  g.fillStyle=light;g.fillRect(0,0,64,64);
-  const lens = canvasTexture(glow);
-  const rng=seededRandom(452);
-  const blank = new THREE.PlaneGeometry(1.15,1.15);
-  for (const end of [true,false]) for (const sign of [-1,1]) {
-    const base=end?16.4:9.67, half=end?9.67:16.4;
-    const toWorld=(d:number, a:number, y:number):[number,number,number]=>
-      end?[sign*d, y, sign*a]:[-sign*a, y, sign*d];
-    const vertices:number[]=[], uv:number[]=[], indices:number[]=[];
-    const divisions=end?1:2;
-    for(let p=0;p<divisions;p++){
-      for (const [v,d,y] of layout) {
-        const i=vertices.length/3;
-        for (const edge of [0,1]) {
-          const a=(half+d)*(2*(p+edge)/divisions-1);
-          vertices.push(...toWorld(base+d,a,y-.015));
-          uv.push(edge,v);
-        }
-        if (v<1) indices.push(i,i+1,i+2,i+1,i+3,i+2);
-      }
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    section.add(new THREE.Mesh(geometry,material));
-    const edgeBar=(d:number,y:number,h:number,mat:THREE.Material,thickness:number) => {
-      const size=2*(half+d);
-      box(section,mat,end?[thickness,h,size]:[size,h,thickness],...toWorld(base+d,0,y));
-    };
-    edgeBar(.012,.08,.16,frame,.085);
-    edgeBar(.05,1.003,.033,rail,.08);
-    edgeBar(5.21,6.245,.16,frame,.28);
-    edgeBar(5.54,7.09,.076,rail,.17);
-    edgeBar(10.12,11.88,.3,frame,.43);
-    for (let i=-5;i<=5;i++){
-      const a=i*(half+7)*.18;
-      box(section,lighting,end?[.07,.06,1.1]:[1.1,.06,.07],...toWorld(base+5.06,a,6.14));
-      const d=1.35+rng()*3.5;
-      const flash = new THREE.Mesh(blank,new THREE.MeshBasicMaterial({
-        map:lens,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false,toneMapped:false,
-      }));
-      flash.position.set(...toWorld(base+d-.14,(rng()*2-1)*(half+d-1),1+d*.99));
-      flash.rotation.y=end?-sign*Math.PI*.5:sign>0?Math.PI:0;
-      flash.visible=false;
-      flashes.push(flash);section.add(flash);
-    }
-  }
-  mergeStaticMeshes(section,true);
-  let home:Team|undefined;
-  let full = decoded(patrons);
-  function paint() {
-    full = decoded(patrons);
-    material.map!.image = grandstand(home);
-    material.map!.needsUpdate = true;
-  }
-  function animate(time:number,cheer:number,flashIntensity:number){
-    if (!full && decoded(patrons)) paint();
-    material.color.setScalar(1+cheer*.14);
-    for (let i=0;i<flashes.length;i++){
-      const flash=flashes[i];
-      const t=Math.sin(time*23+i*3.712);
-      flash.visible=flashIntensity>.05 && t>.83;
-      if(flash.visible)flash.material.opacity=(t-.83)*5.3*flashIntensity;
-    }
-  }
-  return { animate, setTeam(t?:Team) {home=t;paint()} };
-}
-
 
 function makeJumbotron(indoor: THREE.Group) {
   const canvas = document.createElement('canvas');

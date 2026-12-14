@@ -105,7 +105,6 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
   const perspective = new THREE.PerspectiveCamera(36, 1, 0.13, 115);
   const placeCamera = makeGameCamera(perspective);
   let lastFrame = 0;
-  let lastCrowdDraw = -Infinity;
   let floorKey: string | undefined;
   let envKey: string | undefined;
   let envRT: THREE.WebGLRenderTarget | undefined;
@@ -265,11 +264,7 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
     setMode(state.config.mode === 'blacktop', state.teams[0]);
     const score = state.events.findLast((event) => event.type === 'score');
     const cheer = score ? Math.max(0, 1 - (state.tick - score.tick) / (2.3 * TICK_RATE)) : 0;
-    const crowdInterval = cheer > 0.02 ? 0.075 : (quality === 'high' ? 0.18 : 0.32);
-    if (time - lastCrowdDraw > crowdInterval) {
-      arena.animate(time, cheer, state);
-      lastCrowdDraw = time;
-    }
+    arena.animate(time, cheer, state);
 
     const kitQuery = `${state.teams[0].id}:${state.teams[1].id}:${state.config.kits?.[0] ?? ''}:${state.config.kits?.[1] ?? ''}`;
     if (kitQuery !== cachedKitQuery || !cachedPalettes) {

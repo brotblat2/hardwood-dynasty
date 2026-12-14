@@ -1,7 +1,7 @@
 import { faceCanvas } from './anatomy.ts';
 import { decoded, patrons, faces } from './atlas.ts';
 import { makeJerseyTexture } from './jerseys.ts';
-import { grandstand } from './bowl.ts';
+import { seatingPlan, fanSheet, ledPanel, ribbons, span, point, rowDepth, lowerRows } from './bowl.ts';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { COURT, TICK_RATE } from '../contracts/index.ts';
 import type { GamePlayer, GameState, Team, Vec3 } from '../contracts/index.ts';
@@ -122,36 +122,116 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     target.restore();
   }
 
-  let stands: HTMLCanvasElement|undefined;
-  let fullStands = false;
-  function paintStands(target: CanvasRenderingContext2D, homeTeam?:Team){
-    if (!stands || fullStands!==decoded(patrons)) {stands=grandstand(homeTeam);fullStands=decoded(patrons)}
-    const image=stands;
-    for(const end of [true,false]){
-      const half=end?9.48:16.1;
-      const offset=end?16.1:9.48;
-      for(const side of [-1,1]){
-        const at=(u:number,high:boolean)=>{
-          const along=(u*2-1)*(half+(high?6:0));
-          const depth=side*(offset+(high?6:0)),y=high?9.7:-.09;
-          return end?project(depth,y,side*along):project(-side*along,y,depth);
-        };
-        if((end?camera.position.x:camera.position.z)*side>offset-1)continue;
-        const panels=end?10:16;
-        for(let i=0;i<panels;i++){
-          const u=i/panels,w=(i+1)/panels;
-          const a=at(u,true),b=at(w,true),c=at(u,false),d=at(w,false);
-          const part= end ? i/10 : (i%8)/8;
-          const tl={x:part*image.width,y:0},tr={x:(part+(end?.1:.125))*image.width,y:0};
-          const bl={x:tl.x,y:image.height},br={x:tr.x,y:image.height};
-          paintTriangle(target,image,a,b,c,tl,tr,bl);
-          paintTriangle(target,image,b,d,c,tr,br,bl);
+  const sections = seatingPlan();
+  let panels: HTMLCanvasElement[] = [];
+  let sheets: HTMLCanvasElement[][] = [];
+  let arenaId: string | undefined;
+  function paintStands(target: CanvasRenderingContext2D, home: Team | undefined, cheer: number) {
+    if (!panels.length || home?.id !== arenaId) {
+      arenaId = home?.id;
+      panels = [ledPanel(home), ledPanel(home, true)];
+      sheets = [];
+    }
+    if (!sheets.length && decoded(patrons)) {
+      // Cache both orientations at a size close to the projected spectators.
+      // No per-person transforms or image processing during gameplay.
+      const src = fanSheet(home);
+      // Lighting changes RGB, never coverage. Otherwise each face is
+      // visible through the fan in front of it at oblique camera angles.
+      sheets = [.18, .32, .45, .6, .76, .9].map((light, tier) => [false, true].map(flip => {
+        const sheet = document.createElement('canvas');
+        sheet.width = tier < 3 ? 320 : 640;
+        sheet.height = tier < 3 ? 448 : 896;
+        const c = sheet.getContext('2d')!;
+        if (flip) { c.translate(sheet.width, 0); c.scale(-1, 1); }
+        c.drawImage(src, 0, 0, sheet.width, sheet.height);
+        c.globalCompositeOperation = 'source-atop';
+        const h = sheet.height / 8;
+        for (let r = 0; r < 8; r++) {
+          const shade = c.createLinearGradient(0, r * h, 0, (r + 1) * h);
+          shade.addColorStop(0, 'rgba(4,9,20,' + (1-light) + ')');
+          shade.addColorStop(.4, 'rgba(4,9,20,' + (1-light*.84) + ')');
+          shade.addColorStop(1, 'rgba(4,9,20,' + (1-light*.38) + ')');
+          c.fillStyle = shade;
+          c.fillRect(0, r * h, sheet.width, h);
+        }
+        return sheet;
+      }));
+    }
+
+    const projection = camera.projectionMatrix.elements;
+    const eye = camera.position;
+    const visible = sections.filter(s => (eye.x - s.x)*s.nx + (eye.z - s.z)*s.nz < -.3);
+    visible.sort((a,b) => (b.x-eye.x)**2 + (b.z-eye.z)**2 - (a.x-eye.x)**2 - (a.z-eye.z)**2);
+    for (const section of visible) {
+      const at = (d: number, u: number, y: number) => project(...point(section, d, u, y));
+      const drawPanel = (tier: number) => {
+        const r = ribbons[tier], board = panels[tier];
+        const w = span(section, r.depth);
+        const count = tier === 0 ? section.panels : Math.round(2 * w / 9);
+        const parts = w < 2 ? 1 : 3;
+        for (let k = 0; k < count * parts; k++) {
+          const left = w * (2 * k / (count * parts) - 1), right = left + 2 * w / (count * parts);
+          const a = at(r.depth, left, r.y + r.height), b = at(r.depth, right, r.y + r.height);
+          const c = at(r.depth, left, r.y), d = at(r.depth, right, r.y);
+          const start = w < 2 ? 478 : k % parts * board.width / parts;
+          const end = w < 2 ? 570 : start + board.width / parts;
+          const tl = {x: start, y: 0}, tr = {x: end, y: 0};
+          const bl = {x: start, y: board.height}, br = {x: end, y: board.height};
+          paintTriangle(target, board, a, b, c, tl, tr, bl);
+          paintTriangle(target, board, b, d, c, tr, br, bl);
+        }
+      };
+
+      for (let j = section.rows.length - 1; j >= 0; j--) {
+        if (j === lowerRows - 1) drawPanel(1);
+        const row = section.rows[j];
+        const y = row.y, d = row.d - rowDepth * .5;
+        const edge = span(section, d);
+        if (j === lowerRows) {
+          shape(target, '#101522', at(d, -edge, y + .46), at(d, edge, y + .46),
+            at(d, edge, y - .3), at(d, -edge, y - .3));
+        }
+        for (const u of row.aisles) {
+          const mid = u * span(section, d) / row.half;
+          const scale = Math.abs(at(d, mid, y).y - at(d, mid, y + 1).y);
+          if (scale < 1) continue;
+          for (const step of [0, 1]) {
+            const z = d - step * rowDepth * .5;
+            const sy = y - step * .212;
+            const x = u * span(section, z) / row.half;
+            line(target, '#303744', Math.max(1, scale * .075), at(z, x - .52, sy), at(z, x + .52, sy));
+            line(target, '#eddaae', Math.max(1, scale * .026), at(z, x - .45, sy), at(z, x - .33, sy));
+          }
+          line(target, '#4e5766', Math.max(.7, scale * .032), at(d, mid, y), at(d, mid, y + .79));
+          line(target, '#78818a', Math.max(.8, scale * .037), at(d, mid, y + .79),
+            at(d + rowDepth, u * span(section, d + rowDepth) / row.half, y + (j < lowerRows ? 1.194 : 1.28)));
+        }
+        if (!sheets.length) continue;
+        for (const f of row.fans) {
+          const pos = project(f.x, y + f.height * .5 - .04, f.z);
+          if (pos.depth < -1 || pos.depth > 1) continue;
+          const pixels = canvas.height * .5 * projection[5] * (pos.depth + projection[10]) / projection[14];
+          const height = pixels * f.height;
+          const width = pixels * Math.abs(f.width);
+          const left = pos.x - width * .5;
+          const top = pos.y - height * .5 - cheer * f.energy * pixels * .22;
+          if (left > canvas.width || top > canvas.height || left + width < 0 || top + height < 0) continue;
+          const flip = f.width < 0;
+          const light = f.brightness * (1 + cheer * f.energy * .16);
+          const index = Math.max(0, Math.min(5, Math.round((light - .18) * 7)));
+          const sheet = sheets[index][Number(flip)];
+          const sw = sheet.width / 8, sh = sheet.height / 8;
+          const tx = (flip ? 7 - f.tile % 8 : f.tile % 8) * sw, ty = Math.floor(f.tile / 8) * sh;
+          target.drawImage(sheet, tx + 1, ty + 1, sw - 2, sh - 2, left, top, width, height);
         }
       }
+      drawPanel(0);
     }
   }
 
-  function paintArena(blacktop: boolean, homeTeam?: Team) {
+
+  function paintArena(blacktop: boolean, homeTeam: Team | undefined, cheer: number) {
     if (!background) return;
     const target = background;
     const random = seededRandom(1701);
@@ -182,7 +262,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     } else {
       target.fillStyle='#080f1c';
       target.fillRect(0,0,canvas.width,canvas.height);
-      paintStands(target,homeTeam);
+      paintStands(target, homeTeam, cheer);
     }
     const floorKey = blacktop ? 'blacktop' : `team:${homeTeam?.id ?? 'default'}`;
     if (!floorTextures.has(floorKey)) floorTextures.set(floorKey, makeCourtTexture(blacktop, 1, homeTeam));
@@ -726,9 +806,12 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const blacktop = state.config.mode === 'blacktop';
     const homeTeam = blacktop ? undefined : state.teams[0];
     const floorKey = blacktop ? 'blacktop' : `team:${homeTeam?.id ?? 'default'}`;
-    const nextKey = [w,h,floorKey,view,quality,decoded(patrons),camera.fov,...camera.matrixWorld.elements.map((n,i) => n.toFixed(i>=12?2:3))].join(',');
+    const lastScore = state.events.findLast(e => e.type === 'score');
+    const age = lastScore ? (state.tick - lastScore.tick) / TICK_RATE : Infinity;
+    const cheer = age < 0 || age > 2.3 ? 0 : Math.round(7 * Math.min(1, age * 3.5) * (1 - age / 2.3)) / 7;
+    const nextKey = [w,h,floorKey,view,quality,cheer,decoded(patrons),camera.fov,...camera.matrixWorld.elements.map((n,i) => n.toFixed(i>=12?2:3))].join(',');
     if (nextKey !== stateKey) {
-      paintArena(blacktop, homeTeam);
+      paintArena(blacktop, homeTeam, cheer);
       // The lighting stays with the arena, so a stationary camera can reuse both.
       if (!blacktop) {
         lightBanks(background);

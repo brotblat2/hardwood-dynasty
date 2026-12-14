@@ -12,7 +12,7 @@ Live games run a fixed 60 Hz simulation with five contact checks per frame durin
 - Call a screen with **G**, press again for an early slip, choose roll or fade with **F**, and use **R** to cycle tactics. Use **Tab** and a number for icon passing. **U**, **I** and **O** throw bounce, lob and flashy passes.
 - Sprint toward the rim just after the crossover bounce to accelerate out of the move. Sprint and jump at an offensive rebound near the basket to try a putback. A grounded defender can wait out a pump fake. A jumping defender can fly past the shooter.
 - The small arrow at your feet points to your defensive assignment. On defense, **L** assists lateral containment, **H** raises hands, **X** reaches and **Space** jumps. Hold **L** during a shot to box out. **E** switches defenders.
-- **Practice** lets you choose any shooter and returns the ball after each attempt. Pause with **Escape** to review your shot chart or watch up to seven seconds of instant replay. Open the clip selector to revisit up to five highlights from your game. Choose Tracking to follow the ball, or Rim cam to watch a finish up close. Replays are local to the current session.
+- **Practice** lets you choose any shooter and returns the ball after each attempt. Pause with **Escape** to review your shot chart or watch up to seven seconds of instant replay. Open the clip selector to revisit up to five highlights from your game. Choose **Tracking** to follow the ball, **Rim cam** for a finish at the basket, or **Close-up** to watch the ball handler and shooting motion. Replays are local to the current session.
 
 ## Play
 

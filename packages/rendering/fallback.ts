@@ -1,7 +1,10 @@
+import { faceCanvas } from './anatomy.ts';
+import { decoded, patrons, faces } from './atlas.ts';
+import { makeJerseyTexture } from './jerseys.ts';
 import { grandstand } from './bowl.ts';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { COURT, TICK_RATE } from '../contracts/index.ts';
-import type { GameEvent, GamePlayer, GameState, Team, Vec3 } from '../contracts/index.ts';
+import type { GamePlayer, GameState, Team, Vec3 } from '../contracts/index.ts';
 import { makeCourtTexture, seededRandom } from './court.ts';
 import { courtMovement } from './input-view.ts';
 import { appearanceFor } from './appearance.ts';
@@ -29,7 +32,10 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
   const camera = new PerspectiveCamera(39, 1, 0.12, 120);
   const vector = new Vector3();
   const placeCamera = makeGameCamera(camera);
-  const actors = new Map<string, { appearance: ReturnType<typeof appearanceFor>; motion: ReturnType<typeof makeMotion> }>();
+  type Pose = ReturnType<ReturnType<typeof makeMotion>>;
+  type Actor = { appearance: ReturnType<typeof appearanceFor>; motion: ReturnType<typeof makeMotion>;
+    face?: HTMLCanvasElement; jersey?: HTMLCanvasElement };
+  const actors = new Map<string, Actor>();
   const trailPoints: Vec3[] = [];
   let lastFrame = 0;
   let viewWidth = 0, viewHeight = 0;
@@ -117,8 +123,9 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
   }
 
   let stands: HTMLCanvasElement|undefined;
+  let fullStands = false;
   function paintStands(target: CanvasRenderingContext2D, homeTeam?:Team){
-    stands??=grandstand(homeTeam);
+    if (!stands || fullStands!==decoded(patrons)) {stands=grandstand(homeTeam);fullStands=decoded(patrons)}
     const image=stands;
     for(const end of [true,false]){
       const half=end?9.48:16.1;
@@ -130,11 +137,12 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
           return end?project(depth,y,side*along):project(-side*along,y,depth);
         };
         if((end?camera.position.x:camera.position.z)*side>offset-1)continue;
-        const panels=end?9:13;
+        const panels=end?10:16;
         for(let i=0;i<panels;i++){
           const u=i/panels,w=(i+1)/panels;
           const a=at(u,true),b=at(w,true),c=at(u,false),d=at(w,false);
-          const tl={x:u*image.width,y:0},tr={x:w*image.width,y:0};
+          const part= end ? i/10 : (i%8)/8;
+          const tl={x:part*image.width,y:0},tr={x:(part+(end?.1:.125))*image.width,y:0};
           const bl={x:tl.x,y:image.height},br={x:tr.x,y:image.height};
           paintTriangle(target,image,a,b,c,tl,tr,bl);
           paintTriangle(target,image,b,d,c,tr,br,bl);
@@ -179,8 +187,8 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const floorKey = blacktop ? 'blacktop' : `team:${homeTeam?.id ?? 'default'}`;
     if (!floorTextures.has(floorKey)) floorTextures.set(floorKey, makeCourtTexture(blacktop, 1, homeTeam));
     const image = floorTextures.get(floorKey)!.image as HTMLCanvasElement;
-    const columns = quality === 'high' ? 16 : 11;
-    const rows = quality === 'high' ? 10 : 7;
+    const columns = quality === 'high' ? 24 : 17;
+    const rows = quality === 'high' ? 13 : 10;
     for (let v = 0; v < rows; v++) {
       for (let u = 0; u < columns; u++) {
         const source = (x: number, y: number) => ({ x: image.width * x / columns, y: image.height * y / rows });
@@ -209,10 +217,14 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     line(target, '#2b3c37', weight * 1.57, project(pole, 1.62, 0), project(pole, h + 0.32, 0), project(board, h + 0.32, 0));
     line(target, '#9daaa1', weight, project(pole, 1.62, 0), project(pole, h + 0.32, 0), project(board, h + 0.32, 0));
     line(target, '#71817c', weight * 0.78, project(pole, h - 0.22, 0), project(pole - side * 1.55, h + 0.29, 0));
-    line(target, '#213d37', weight * 3.1, project(pole, 0.075, 0), project(pole, 2.09, 0));
-    line(target, '#426556', weight * 1.28, project(pole, 0.16, -0.09), project(pole, 2.02, -0.09));
+    line(target, '#0c1529', weight * 5.9, project(pole, .24, 0), project(pole, 1.99, 0));
+    line(target, '#334467', weight * 1.18, project(pole, 0.16, -0.09), project(pole, 2.02, -0.09));
     const corners = [project(board, h - 0.07, -0.9), project(board, h + 0.98, -0.9), project(board, h + 0.98, 0.9), project(board, h - 0.07, 0.9)];
-    shape(target, '#a6c0b34c', ...corners);
+    for(const n of [-1,1]){
+      line(target,'#343c52',1.12*weight,project(board+.025*side,h+.36,n*.53),project(board+1.29*side,h+.36,0));
+    }
+    shape(target, '#a9c8f73f', ...corners);
+    line(target,'#12233f',weight*.97,corners[0],corners[3]);
     shape(target, '#e6f7ef40', corners[1], corners[2], project(board, h + 0.63, 0.72), project(board, h + 0.86, -0.9));
     line(target, '#e3e4cc', ratio * 1.15, ...corners, corners[0]);
     const rectangle = [project(board, h + 0.035, -0.279), project(board, h + 0.48, -0.279), project(board, h + 0.48, 0.279), project(board, h + 0.035, 0.279)];
@@ -257,7 +269,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       }
     }
     line(target, '#5c2a1b', ratio * 1.65, ...rim);
-    line(target, '#ed713e', ratio * 1.1, ...rim);
+    line(target, '#ff5c14', Math.max(ratio * 1.5, weight*.5), ...rim);
   }
 
   const palette = new Map<string, [string, string, string]>();
@@ -277,8 +289,11 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const [highlight, base, shadow] = colors(color);
     const gradient = target.createLinearGradient(a.x, a.y, b.x, b.y);
     gradient.addColorStop(0, shadow);
-    gradient.addColorStop(0.38, highlight);
-    gradient.addColorStop(0.71, base);
+    gradient.addColorStop(.13, base);
+    gradient.addColorStop(.29, highlight);
+    gradient.addColorStop(.64, base);
+    gradient.addColorStop(.91, shadow);
+    gradient.addColorStop(.98, base);
     gradient.addColorStop(1, shadow);
     return gradient;
   }
@@ -302,19 +317,65 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     target.fill();
   }
 
-  function paintActor(target: CanvasRenderingContext2D, player: GamePlayer, state: GameState, selected: boolean, ratio: number, event: GameEvent | undefined, isPassTarget = false) {
-    let actor = actors.get(player.id);
-    if (!actor) {
-      const appearance = appearanceFor(player.profile);
-      actor = { appearance, motion: makeMotion(appearance.stature, appearance.thickness, appearance.hash, appearance.armScale) };
-      actors.set(player.id, actor);
+  // Render the projected chains into a small shared buffer. Bilinear
+  // upsampling softens reflections without touching the live player edges.
+  const mirror=document.createElement('canvas');
+  const bounce=mirror.getContext('2d');
+  function reflect(player:GamePlayer, actor:Actor, pose:Pose, state:GameState){
+    if(!bounce)return;
+    const {x,z}=player.position;
+    const scale=actor.appearance.stature/2.02;
+    const fx=Math.cos(pose.facing),fz=Math.sin(pose.facing);
+    const reflected=({x:a,y:b,z:c}:Vec3)=>project(x+scale*(a*fz+c*fx),-scale*(b+pose.rise),z+scale*(-a*fx+c*fz));
+    const pos=(y:number)=>reflected({x:0,y:y-pose.crouch,z:(y-1.29)*pose.tilt});
+    const foot=project(x,.01,z);
+    if(foot.depth<0||foot.depth>1||foot.y>canvas.height+20)return;
+    const unit=Math.abs(project(x,1,z).y-foot.y);
+    const skin=actor.appearance.skin;
+    const kit=resolveKitPalette(state.teams[player.side],player.side,state.config.kits?.[player.side],
+      player.side?resolveKitPalette(state.teams[0],0,state.config.kits?.[0]).base:undefined);
+    line(bounce,kit.base,unit*.42,pos(1.08),pos(1.54));
+    line(bounce,skin,unit*.19,pos(1.72),pos(1.87));
+    for (const leg of pose.legs) {
+      const knee=reflected(leg.joint);
+      const ankle=reflected(leg.end);
+      line(bounce,skin,unit*.12,knee,ankle);
+      line(bounce,kit.shortsBase,unit*.199,reflected(leg.start),knee);
+      line(bounce,actor.appearance.shoeColor??'#e8e3dc',unit*.137,ankle,reflected({...leg.end,z:leg.end.z+.153}));
     }
+    for (const arm of pose.arms)line(bounce,skin,unit*.116,reflected(arm.start),reflected(arm.joint),reflected(arm.end));
+  }
+
+  function lightBanks(target: CanvasRenderingContext2D) {
+    for (const z of [-8.9,8.9]) for(let x=-15;x<=15;x+=2.5) {
+      const fraction = camera.position.y/(camera.position.y+14.7);
+      const px=camera.position.x+(x-camera.position.x)*fraction;
+      const pz=camera.position.z+(z-camera.position.z)*fraction;
+      if(Math.abs(px)>15 || Math.abs(pz)>8.1)continue;
+      const point=project(px,0,pz);
+      if(point.depth<0||point.depth>1||point.x< -90||point.x>canvas.width+90)continue;
+      const size=Math.min(canvas.height*.097,Math.abs(project(px,.95,pz).y-point.y));
+      target.save();
+      target.translate(point.x,point.y);target.scale(Math.max(1,size*.74),Math.max(1,size*.43));
+      const glare=target.createRadialGradient(0,0,0,0,0,1.7);
+      glare.addColorStop(0,'#fffefa93');glare.addColorStop(.28,'#fffcf469');
+      glare.addColorStop(.61,'#fffcf225');glare.addColorStop(1,'#fcfdff00');
+      target.fillStyle=glare;target.fillRect(-1.7,-1.7,3.4,3.4);
+      for(let n=-2;n<=2;n++){
+        target.fillStyle='#fffef735';
+        target.fillRect(n*.216-.068,-.31,.14,.62);
+      }
+      target.restore();
+    }
+  }
+
+
+  function paintActor(target: CanvasRenderingContext2D, player: GamePlayer, state: GameState, selected: boolean, ratio: number, actor:Actor, pose:Pose, isPassTarget = false) {
     const { x, z } = player.position;
     const ground = project(x, 0, z);
     const { stature, thickness, shoulderScale, limbBulk, armScale, headScale, skin, hair: hairstyle, hairColor, facialHair, headband, armSleeve, legSleeve, hash } = actor.appearance;
     const charge = state.charge[player.id] ?? 0;
-    const heldBall = state.ball.ownerId === player.id ? state.ball.position : undefined;
-    const pose = actor.motion(player, state.tick, heldBall, charge, event);
+
     const head = project(x, stature + pose.rise, z);
     if (ground.depth > 1 || ground.depth < -1 || ground.x < -140 || ground.x > canvas.width + 140 || ground.y < -140 || head.y > canvas.height + 140) return;
     const size = Math.max(8, Math.hypot(head.x - ground.x, head.y - ground.y));
@@ -342,11 +403,26 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const acrossCamera = (camera.position.x - x) * fz - (camera.position.z - z) * fx;
     const showFront = towardCamera >= 0 ? 1 : -1;
     const detail = size > 44 * ratio;
+    // Ground the shoe separately from the wide body shadow so the player
+    // can lift one foot without losing the contact under the other.
+    for(const leg of pose.legs){
+      const shoe=leg.end;
+      const opacity=Math.max(0,1-(shoe.y+pose.rise-.098)*5);
+      if(opacity<=0)continue;
+      const p=at(shoe.x,-pose.rise+.008,shoe.z+.057);
+      const scale=unit*.212;
+      target.save();
+      target.translate(p.x,p.y);target.scale(scale,scale*.39);
+      const smudge=target.createRadialGradient(0,0,0,0,0,1);
+      smudge.addColorStop(0,'#120e0ad2');smudge.addColorStop(1,'#110b0b00');
+      target.fillStyle=smudge;target.globalAlpha=Math.min(1,opacity);
+      target.fillRect(-1,-1,2,2);target.restore();
+    }
     const surface = project(x - 0.10 - pose.rise * 0.37, 0.018, z + 0.04);
-    const shadowWidth = Math.max(3 * ratio, size * (0.23 + pose.rise * 0.045));
+    const shadowWidth = Math.max(3 * ratio, size * (0.306 + pose.rise * 0.045));
     const shadow = target.createRadialGradient(0, 0, 0, 0, 0, 1);
-    shadow.addColorStop(0, '#21190e8a');
-    shadow.addColorStop(0.46, '#21190e53');
+    shadow.addColorStop(0, '#21190e6c');
+    shadow.addColorStop(0.46, '#21190e38');
     shadow.addColorStop(1, '#21190e00');
     target.save();
     target.translate(surface.x, surface.y);
@@ -417,7 +493,8 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       const a = joint(limb.start);
       const b = joint(limb.joint);
       const c = joint(limb.end);
-      disc(target,a,unit*.089*limbBulk,unit*.093*limbBulk,skin);
+      disc(target,a,unit*.091*limbBulk,unit*.097*limbBulk,
+        lit(target,skin,{...a,x:a.x-unit*.095},{...a,x:a.x+unit*.09,y:a.y+unit*.07}));
       disc(target,b,unit*.056*limbBulk,unit*.059*limbBulk,skin);
       tapered(target, skin, a, b, unit * 0.084 * limbBulk, unit * 0.109 * limbBulk, unit * 0.052 * limbBulk);
       tapered(target, skin, b, c, unit * 0.055 * limbBulk, unit * 0.087 * limbBulk, unit * 0.032 * limbBulk);
@@ -432,7 +509,16 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       }
       const hand = at(limb.end.x + (limb.end.x - limb.joint.x) * 0.12 * armScale, limb.end.y + (limb.end.y - limb.joint.y) * 0.12 * armScale + limb.pitch * 0.026,
         limb.end.z + (limb.end.z - limb.joint.z) * 0.12 * armScale);
-      tapered(target, skin, c, hand, unit * 0.032, unit * 0.052, unit * 0.041);
+      tapered(target, skin, c, hand, unit*.034,unit*.052,unit*.042);
+      if(detail){
+        const rotation=Math.atan2(hand.y-c.y,hand.x-c.x);
+        for(let d=0;d<4;d++){
+          const angle=rotation+(d-1.5)*.31;
+          const len=unit*(d===1||d===2?.079:.065);
+          line(target,skin,Math.max(.65,unit*.018),hand,
+           {...hand,x:hand.x+len*Math.cos(angle),y:hand.y+len*Math.sin(angle)});
+        }
+      }
     };
 
     for (const i of order) {
@@ -440,7 +526,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       const hip = joint(limb.start);
       const knee = joint(limb.joint);
       const ankle = joint(limb.end);
-      const hem = at(limb.joint.x * 0.83 + limb.start.x * 0.17, limb.joint.y * 0.83 + limb.start.y * 0.17, limb.joint.z * 0.83 + limb.start.z * 0.17);
+      const hem = at(limb.joint.x * 0.74 + limb.start.x * 0.26, limb.joint.y * 0.74 + limb.start.y * 0.26, limb.joint.z * 0.74 + limb.start.z * 0.26);
       tapered(target, skin, hip, knee, unit*.095*limbBulk, unit*.124*limbBulk,unit*.071*limbBulk);
       disc(target,knee,unit*.071*limbBulk,unit*.08*limbBulk,skin);
       tapered(target, skin, knee, ankle, unit * 0.071 * limbBulk, unit * 0.108 * limbBulk, unit * 0.044 * limbBulk);
@@ -449,11 +535,17 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
         const lBot = at(limb.end.x * 0.6 + limb.joint.x * 0.4, limb.end.y * 0.6 + limb.joint.y * 0.4, limb.end.z * 0.6 + limb.joint.z * 0.4);
         tapered(target, palette.kit === 'home' ? '#1a1c20' : strip, lTop, lBot, unit * 0.075 * limbBulk, unit * 0.08 * limbBulk, unit * 0.062 * limbBulk);
       }
-      tapered(target, shorts, hip, hem, unit * 0.105 * limbBulk, unit * 0.139 * limbBulk, unit * 0.095 * limbBulk);
+      tapered(target, shorts, hip, hem, unit * .117 * limbBulk, unit * .144 * limbBulk, unit * .116 * limbBulk);
       if (detail) {
-        const seam = i === 0 ? -0.098 : 0.098;
+        const seam = i === 0 ? -.112 : .112;
+        const sx=limb.joint.x*.74+limb.start.x*.26;
+        const sy=limb.joint.y*.74+limb.start.y*.26;
+        const sz=limb.joint.z*.74+limb.start.z*.26;
+        const left=at(sx-.098,sy,sz+.04*showFront);
+        const right=at(sx+.098,sy,sz+.04*showFront);
+        line(target,strip,unit*.019,left,hem,right);
         line(target, strip, Math.max(0.65, unit * 0.018), at(limb.start.x + seam, limb.start.y, limb.start.z + 0.035),
-          at(limb.joint.x * 0.83 + limb.start.x * 0.17 + seam, limb.joint.y * 0.83 + limb.start.y * 0.17, limb.joint.z * 0.83 + limb.start.z * 0.17 + 0.015));
+          at(sx+seam,sy,sz+.025));
       }
       const top = at(limb.end.x * 0.78 + limb.joint.x * 0.22, limb.end.y * 0.78 + limb.joint.y * 0.22, limb.end.z * 0.78 + limb.joint.z * 0.22);
       tapered(target, socks, top, ankle, unit * 0.045, unit * 0.053, unit * 0.042);
@@ -461,50 +553,88 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       const toe = at(limb.end.x, limb.end.y - 0.044 + limb.pitch * 0.115, limb.end.z + 0.185);
       tapered(target, sole, { ...heel, y: heel.y + unit * 0.022 }, { ...toe, y: toe.y + unit * 0.022 }, unit * 0.049, unit * 0.057, unit * 0.039);
       tapered(target, boot, heel, toe, unit * 0.063, unit * 0.066, unit * 0.039);
+      if (detail) {
+        const lift=unit*.025;
+        line(target,'#f2eee7',unit*.022,{...heel,y:heel.y+lift},{...toe,y:toe.y+lift});
+        for(let j=0;j<3;j++){
+          const lace=limb.end.z+.041+j*.024;
+          line(target, strip, unit*.01,at(limb.end.x-.036,limb.end.y+.012-j*.008,lace),
+            at(limb.end.x+.036,limb.end.y+.012-j*.008,lace+.008));
+        }
+      }
       if (detail) line(target, strip, Math.max(0.65, unit * 0.016), heel, at(limb.end.x - 0.04, limb.end.y - 0.038, limb.end.z + 0.03));
     }
 
     paintArm(order[0]);
-    tapered(target,shorts,upper(0,1.21,0),upper(0,1.004,0),unit*.18,unit*.247,unit*.207);
-    tapered(target,jersey,upper(0,1.59,0),upper(0,1.106,0),unit*.154,unit*.153,unit*.142);
-    tapered(target, skin, upper(0, 1.63, 0), upper(0, 1.805, 0), unit * 0.077, unit * 0.082, unit * 0.06);
-    const panel = (depth: number) => [upper(-0.136, 1.69, depth * 0.057), upper(-0.234, 1.62, depth * 0.067), upper(-0.198, 1.42, depth * 0.088), upper(-0.175, 1.16, depth * 0.087),
-      upper(0.175, 1.16, depth * 0.087), upper(0.198, 1.42, depth * 0.088), upper(0.234, 1.62, depth * 0.067), upper(0.136, 1.69, depth * 0.057)];
-    const facingPanel = panel(showFront);
-    shape(target, colors(jersey)[2], ...panel(-showFront));
-    shape(target, lit(target, jersey, upper(-0.22, 1.4, 0), upper(0.23, 1.4, 0)), ...facingPanel);
-    const trimWidth = Math.max(0.68, unit * 0.026);
-    line(target, strip, trimWidth, facingPanel[0], upper(0, showFront === 1 ? 1.614 : 1.659, 0.119 * showFront), facingPanel[7]);
-    line(target, strip, trimWidth * 0.78, facingPanel[1], facingPanel[2], facingPanel[3]);
-    line(target, strip, trimWidth * 0.76, facingPanel[6], facingPanel[5], facingPanel[4]);
-    if (detail) {
-      line(target, colors(jersey)[2], trimWidth * 0.47, upper(-0.12, 1.25, 0.114 * showFront), upper(0.055, 1.22, 0.113 * showFront));
-      line(target, colors(jersey)[0], trimWidth * 0.4, upper(0.06, 1.3, 0.115 * showFront), upper(0.12, 1.24, 0.11 * showFront));
+    const waist=upper(0,1.115,0);
+    const clavicle=upper(0,1.676,0);
+    const orient = Math.atan2(acrossCamera,towardCamera)-pose.twist;
+    const frontal = Math.abs(Math.cos(orient));
+    const width = unit * (.152+.098*frontal)*shoulderScale;
+    tapered(target,shorts,upper(0,1.216,0),upper(0,1.013,0),width*.795,width*.994,width*.88);
+    tapered(target, skin, upper(0, 1.646, 0), upper(0, 1.83, 0), unit*.096, unit*.08,unit*.065);
+    if (!actor.jersey) {
+      const tex = makeJerseyTexture(team,player,palette);
+      actor.jersey = tex.image as HTMLCanvasElement;
+      tex.dispose();
     }
-    const digit = upper(0, 1.44, 0.147 * showFront);
-    const leftNumber = upper(-0.09, 1.44, 0.144 * showFront);
-    const rightNumber = upper(0.09, 1.44, 0.144 * showFront);
-    // Use the visible portion of the panel. Perspective alone overstates
-    // its width when a player turns sideways close to the lens.
-    const widthFactor = Math.min(Math.abs(towardCamera)/Math.max(.01,Math.hypot(towardCamera,acrossCamera))+.04,
-       Math.hypot(rightNumber.x - leftNumber.x, rightNumber.y - leftNumber.y) / Math.max(1, unit * 0.18));
-    if (widthFactor > 0.49 && digit.depth >= -1 && digit.depth <= 1) {
-      target.save();
-      target.translate(digit.x, digit.y);
-      target.scale(Math.min(1.05, widthFactor), 1);
-      target.textAlign = 'center';
-      target.textBaseline = 'middle';
-      target.fillStyle = palette.ink;
-      target.font = `900 ${Math.max(5.4 * ratio, size * 0.139)}px sans-serif`;
-      target.fillText(String(player.profile.number), 0, 0,unit*.315);
-      if (detail && size > 58 * ratio) {
-        target.font = `800 ${Math.max(3.1 * ratio, size * 0.045)}px sans-serif`;
-        target.fillText(showFront===1?palette.wordmark:player.profile.name.split(' ').at(-1)!.toUpperCase(), 0, -size * 0.086,unit*.34);
-      }
-      target.restore();
+    // Wrap the fabric strip around the torso in camera space and hide the
+    // far side. UVs face forward at .25 and backward at .75.
+    const h=Math.max(.37*unit,Math.hypot(waist.x-clavicle.x,waist.y-clavicle.y));
+    target.save();
+    target.translate(clavicle.x,clavicle.y);
+    target.rotate(Math.atan2(clavicle.x-waist.x,waist.y-clavicle.y));
+    target.scale(width,h);
+    target.beginPath();
+    target.moveTo(-.33,-.026);
+    target.quadraticCurveTo(-.86,-.003,-.96,.103);
+    target.bezierCurveTo(-1.02,.286,-.792,.562,-.784,.723);
+    target.lineTo(-.84,.85);target.lineTo(-.772,.955);
+    target.quadraticCurveTo(0,1.023,.774,.955);
+    target.lineTo(.839,.849);target.lineTo(.79,.719);
+    target.bezierCurveTo(.807,.541,1.033,.267,.964,.11);
+    target.quadraticCurveTo(.82,-.006,.332,-.025);
+    target.quadraticCurveTo(.03,showFront>0?.193:.08,-.33,-.026);
+    target.closePath();
+    target.fillStyle=jersey;
+    target.fill();
+    target.clip();
+    const offset=((orient/(2*Math.PI)+.25)%1+1)%1;
+    const start=offset*512-116;
+    const u=(start+512)%512;
+    const amount=Math.min(232,512-u);
+    target.drawImage(actor.jersey,u,0,amount,512,-1,-.034,amount/116+.003,1.03);
+    if(amount<232) target.drawImage(actor.jersey,0,0,232-amount,512,-1+amount/116,-.034,2-amount/116,1.03);
+    const shapeLight=target.createLinearGradient(-1,0,1,0);
+    shapeLight.addColorStop(0,'#0e192580');
+    shapeLight.addColorStop(.23,'#11192a33');
+    shapeLight.addColorStop(.55,'#ffffff03');
+    shapeLight.addColorStop(.82,'#fff9df19');
+    shapeLight.addColorStop(1,'#0e172e66');
+    target.fillStyle=shapeLight;
+    target.fillRect(-1,-.1,2,1.2);
+    target.restore();
+    const neck = upper(0,1.639,showFront*.085);
+    if(frontal>.59) {
+      const w=width*.39*frontal;
+      const left={...neck,x:neck.x-w,y:neck.y-unit*.046};
+      const right={...neck,x:neck.x+w,y:neck.y-unit*.046};
+      const dip={...neck,y:neck.y+unit*(showFront>0?.016:-.004)};
+      line(target,strip,Math.max(.68,unit*.021),left,dip,right);
     }
     paintArm(order[1]);
 
+
+    const paintBraids = () => {
+      if (!detail || !['braids', 'locs', 'long'].includes(hairstyle)) return;
+      const thickness = unit * (hairstyle === 'locs' ? 0.019 : 0.012) * headScale;
+      for (const side of [-0.064, -0.042, -0.019, 0.009, 0.031, 0.057]) {
+        const end = (hairstyle === 'long' ? 1.79 : 1.86) + side * 0.19;
+        line(target, hairColor, thickness, headPt(side, 1.976, -0.06),
+          headPt(side * 1.07, 1.94, -0.087), headPt(side * 1.15, end, -0.105));
+      }
+    };
+    if (towardCamera > 0) paintBraids();
     const skull = headPt(0, 1.888, 0.009);
     const jaw = headPt(0, 1.833, 0.037);
     const skullColor = lit(target, skin, { ...skull, x: skull.x + unit * 0.10, y: skull.y + unit * 0.06 }, { ...skull, x: skull.x - unit * 0.11, y: skull.y - unit * 0.1 });
@@ -514,23 +644,51 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       const ear = headPt(acrossCamera >= 0 ? 0.086 : -0.086, 1.87, 0.006);
       disc(target, ear, unit * 0.018 * headScale, unit * 0.028 * headScale, colors(skin)[2]);
     }
+    if (detail && towardCamera>0 && decoded(faces)) {
+      actor.face??=faceCanvas(actor.appearance);
+      const angle=Math.atan2(acrossCamera,towardCamera);
+      const forward=Math.cos(angle);
+      const width=unit*headScale*.102, height=unit*headScale*.125;
+      const center=headPt(0,1.886,.049);
+      target.save();
+      target.translate(center.x,center.y);
+      target.rotate(pose.roll*.55);
+      target.beginPath();
+      target.ellipse(0,0,width*(.53+.47*forward),height,0,0,Math.PI*2);
+      target.clip();
+      target.globalAlpha=Math.min(1,forward*2.75);
+      target.drawImage(actor.face,45,9,166,230,-width*(.53+.47*forward),-height,width*(1.06+.94*forward),height*2);
+      const rim=target.createLinearGradient(-width,0,width,0);
+      rim.addColorStop(0,'#08050e75');rim.addColorStop(.42,'#130a0600');rim.addColorStop(1,'#160d1447');
+      target.fillStyle=rim;target.fillRect(-width,-height,2*width,2*height);
+      target.restore();
+    }
     if (hairstyle !== 'shaved') {
       const top = headPt(0, hairstyle === 'curls' || hairstyle === 'afro' ? 1.982 : 1.969, -0.028);
       const hairTint = lit(target, hairColor, { ...top, x: top.x + unit * 0.09 }, { ...top, x: top.x - unit * 0.09 });
       const hairRx = unit * (hairstyle === 'afro' ? 0.145 : hairstyle === 'curls' ? 0.101 : 0.091) * headScale;
       const hairRy = unit * (hairstyle === 'afro' ? 0.118 : hairstyle === 'buzz' ? 0.035 : 0.055) * headScale;
+      if (towardCamera<0 || frontal<.42) {
+        const back=headPt(0,1.927,-.043);
+        disc(target, back, hairRx*.98, hairstyle==='buzz'?unit*.067:unit*.084, hairTint);
+      }
       disc(target, top, hairRx, hairRy, hairTint);
+      if(detail && (hairstyle==='afro'||hairstyle==='curls'||hairstyle==='fade')){
+        for(let n=0;n<22;n++){
+          const a=n*2.39;
+          disc(target,{...top,x:top.x+Math.cos(a)*hairRx*.96,y:top.y+Math.sin(a)*hairRy*.9},
+            unit*.014,unit*(n%3===0?.021:.014),hairTint);
+        }
+      }
       if (detail && hairstyle === 'curls') {
         for (let curl = 0; curl < 5; curl++) {
           const angle = curl * 2.399;
           disc(target, headPt(Math.cos(angle) * 0.065, 1.993 + (curl % 2) * 0.013, Math.sin(angle) * 0.05 - 0.022), unit * 0.029 * headScale, unit * 0.025 * headScale, hairTint);
         }
       }
-      if (detail && (hairstyle === 'braids' || hairstyle === 'locs' || hairstyle === 'long')) {
-        for (const side of [-0.05, -0.018, 0.019, 0.05]) line(target, hairColor, unit * (hairstyle === 'locs' ? 0.021 : 0.014) * headScale, headPt(side, 1.976, -0.06), headPt(side, hairstyle === 'long' ? 1.79 : 1.863, -0.105));
-      }
+      if (towardCamera <= 0) paintBraids();
     }
-    if (detail && towardCamera > 0) {
+    if (detail && towardCamera > 0 && !actor.face) {
       const nose = headPt(0, 1.866, 0.108);
       disc(target, nose, unit * 0.016 * headScale, unit * 0.018 * headScale, colors(skin)[0]);
       for (const side of [-1, 1]) line(target, colors(skin)[2], Math.max(0.52, unit * 0.009), headPt(side * 0.025, 1.905, 0.093), headPt(side * 0.063, 1.901, 0.077));
@@ -568,11 +726,12 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const blacktop = state.config.mode === 'blacktop';
     const homeTeam = blacktop ? undefined : state.teams[0];
     const floorKey = blacktop ? 'blacktop' : `team:${homeTeam?.id ?? 'default'}`;
-    const nextKey = [w,h,floorKey,view,quality,camera.fov,...camera.matrixWorld.elements.map((n,i) => n.toFixed(i>=12?2:3))].join(',');
+    const nextKey = [w,h,floorKey,view,quality,decoded(patrons),camera.fov,...camera.matrixWorld.elements.map((n,i) => n.toFixed(i>=12?2:3))].join(',');
     if (nextKey !== stateKey) {
       paintArena(blacktop, homeTeam);
       // The lighting stays with the arena, so a stationary camera can reuse both.
       if (!blacktop) {
+        lightBanks(background);
         const tint = background.createRadialGradient(w*.5,h*.55,h*.16,w*.5,h*.55,w*.73);
         tint.addColorStop(0, '#efc57405');
         tint.addColorStop(1, '#04122b59');
@@ -614,17 +773,41 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       const lineup = new Set(state.players.map(({ id }) => id));
       for (const id of actors.keys()) if (!lineup.has(id)) actors.delete(id);
     }
+    if(bounce&&!blacktop){
+      const resolution=quality==='high'?.36:.24;
+      const mw=Math.max(1,Math.round(w*resolution)),mh=Math.max(1,Math.round(h*resolution));
+      if(mirror.width!==mw||mirror.height!==mh){mirror.width=mw;mirror.height=mh}
+      bounce.setTransform(mw/w,0,0,mh/h,0,0);
+      bounce.clearRect(0,0,w,h);
+    }
     const ordered = state.players.map((player) => {
+      let entry=actors.get(player.id);
+      if(!entry){
+        const appearance=appearanceFor(player.profile);
+        entry={appearance,motion:makeMotion(appearance.stature,appearance.thickness,appearance.hash,appearance.armScale)};
+        actors.set(player.id,entry);
+      }
+      const actor=entry;
+      const pose=actor.motion(player,state.tick,state.ball.ownerId===player.id?ball:undefined,state.charge[player.id]??0,recent.get(player.id));
+      if(!blacktop)reflect(player,actor,pose,state);
       const { x, z } = player.position;
       const isPassTarget = hints?.passTargetId === player.id && selectedId !== player.id;
-      return { order: project(x, 0, z).depth, paint: () => paintActor(ctx, player, state, selectedId === player.id, ratio, recent.get(player.id), isPassTarget) };
+      return { order: project(x, 0, z).depth, paint: () => paintActor(ctx, player, state, selectedId === player.id, ratio, actor, pose, isPassTarget) };
     });
+    if(bounce&&!blacktop){
+      const b=project(ball.x,-ball.y,ball.z);
+      disc(bounce,b,ballScale,ballScale,'#a7481d');
+      ctx.save();
+      ctx.globalAlpha=.109;
+      ctx.drawImage(mirror,0,0,w,h);
+      ctx.restore();
+    }
     for (const side of [-1, 1]) {
       if(camera.position.x*side>COURT.rimX && Math.abs(camera.position.z)<8)continue;
       ordered.push({ order: project(side * COURT.rimX, 0, 0).depth, paint: () => paintHoop(ctx, side, ratio, state) });
     }
     ordered.push({
-      order: project(ball.x, ball.y, ball.z).depth - 0.00002,
+      order: project(ball.x, state.ball.kind==='held'?0:ball.y, ball.z).depth - 0.00002,
       paint() {
         const center = project(ball.x, Math.max(0.12, ball.y), ball.z);
         const raised = project(ball.x, Math.max(0.12, ball.y) + 0.12, ball.z);
@@ -647,8 +830,12 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
         ctx.quadraticCurveTo(0, -r * 0.28, r, r * 0.12);
         ctx.moveTo(-r * 0.16, -r);
         ctx.bezierCurveTo(r * 0.52, -r * 0.42, r * 0.46, r * 0.47, -r * 0.22, r);
-        ctx.strokeStyle = '#552715c0';
-        ctx.lineWidth = Math.max(0.55, r * 0.092);
+        ctx.moveTo(-r * .72, -r * .72);
+        ctx.bezierCurveTo(-r * .38, -r * .4, -r * .39, r * .28, -r * .69, r * .74);
+        ctx.moveTo(r * .61, -r * .8);
+        ctx.bezierCurveTo(r * .96, -r * .29, r * .96, r * .34, r * .54, r * .86);
+        ctx.strokeStyle = '#361d14da';
+        ctx.lineWidth = Math.max(0.55, r * 0.058);
         ctx.stroke();
         ctx.restore();
       },
@@ -688,7 +875,8 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     },
     dispose() {
       for (const texture of floorTextures.values()) texture.dispose();
-      backdrop.width = backdrop.height = 0;
+      backdrop.width = backdrop.height = mirror.width = mirror.height = 0;
+      actors.clear();
       canvas.remove();
     },
   };

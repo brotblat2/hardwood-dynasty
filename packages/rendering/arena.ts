@@ -1,3 +1,5 @@
+import { grandstand } from './bowl.ts';
+import { decoded, patrons } from './atlas.ts';
 import * as THREE from 'three';
 import { COURT } from '../contracts/index.ts';
 import type { GameState, Team } from '../contracts/index.ts';
@@ -17,13 +19,13 @@ export function makeHoops() {
   const nets: { side: number; data: THREE.BufferAttribute; rest: Float32Array; needsReset: boolean }[] = [];
   const netMaterials: THREE.LineBasicMaterial[] = [];
   const paint = new THREE.MeshStandardMaterial({ color: 0x172629, roughness: 0.62, metalness: 0.26 });
-  const padding = new THREE.MeshStandardMaterial({ color: 0x284837, roughness: 0.86 });
+  const padding = new THREE.MeshStandardMaterial({ color: 0x182437, roughness: 0.86 });
   const gray = new THREE.MeshStandardMaterial({ color: 0x93a5a4, roughness: 0.34, metalness: 0.63 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf8f0d7, roughness: 0.5 });
   const glass = new THREE.MeshPhysicalMaterial({
-    color: 0xb3cacc, opacity: 0.23, transparent: true, depthWrite: false, roughness: 0.25, metalness: 0.03,
+    color: 0xacd8fa, opacity: 0.18, transparent: true, depthWrite: false, roughness: 0.25, metalness: 0.03,
   });
-  const rimMaterial = new THREE.MeshStandardMaterial({ color: 0xe55726, metalness: 0.27, roughness: 0.35 });
+  const rimMaterial = new THREE.MeshStandardMaterial({ color: 0xf34a0b, metalness: 0.23, roughness: 0.28 });
   const buzzerMat = new THREE.MeshBasicMaterial({ color: 0xff2b25 });
   const buzzerGroup = new THREE.Group();
   buzzerGroup.visible = false;
@@ -66,6 +68,13 @@ export function makeHoops() {
 
     box(hoop, paint, [1.06, 0.16, 1.27], baseX, 0.12, 0);
     box(hoop, padding, [0.55, 2.18, 0.68], baseX, 1.18, 0).castShadow = true;
+    for(const side of [-1,1]) {
+      box(hoop,paint,[.59,.09,.027],baseX,.26,side*.346);
+      box(hoop,paint,[.59,.09,.027],baseX,2.07,side*.346);
+      const strut=box(hoop,gray,[1.43,.065,.07],boardX+sign*.66,h+.38,side*.275);
+      strut.rotation.y=sign*side*.36;
+      box(hoop,paint,[.07,.14,.16],boardX+sign*.085,h+.38,side*.51);
+    }
     box(hoop, gray, [0.18, 1.34, 0.18], baseX, 2.79, 0);
     box(hoop, gray, [Math.abs(baseX - boardX), 0.16, 0.17], (boardX + baseX) / 2, 3.36, 0).castShadow = true;
     const brace = box(hoop, gray, [1.81, 0.1, 0.12], baseX - sign * 0.76, 3.13, 0);
@@ -164,157 +173,100 @@ export function makeHoops() {
   };
 }
 
-function makeLEDTexture(homeTeam?: Team) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 2048;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#112e29';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (homeTeam) {
-    ctx.fillStyle = homeTeam.color;
-    ctx.globalAlpha = 0.26;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.globalAlpha = 1;
-  }
-  ctx.fillStyle = '#d7e6c9';
-  ctx.font = '800 26px sans-serif';
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'center';
-  const primary = homeTeam ? `${homeTeam.city}  ${homeTeam.name}`.toUpperCase() : 'HARDWOOD  ARENA';
-  const accent = homeTeam ? homeTeam.accent : '#bdab6b';
-  for (let i = 0; i < 5; i++) {
-    const center = 205 + 409 * i;
-    ctx.fillText(i % 2 ? 'HARDWOOD  DYNASTY' : primary, center, 34, 370);
-    ctx.fillStyle = accent;
-    ctx.fillRect(center + 202, 25, 2, 17);
-    ctx.fillStyle = '#d7e6c9';
-  }
-  ctx.fillStyle = '#d8f5d221';
-  for (let i = 0; i < canvas.height; i += 2) ctx.fillRect(0, i, canvas.width, 1);
-  return canvasTexture(canvas, 2);
-}
-
-type Spectator = { x: number; y: number; z: number; rotation: number; scale: number; sway: number; wave: boolean; top: THREE.Color; skin: THREE.Color };
-
+// The first row sits outside the painted apron. Each tier recedes farther
+// from the floor. Inward faces keep a high baseline camera free to dolly out.
 function makeCrowd(stands: THREE.Group) {
-  const random = seededRandom(481);
-  const concrete = new THREE.MeshStandardMaterial({ color: 0x20282a, roughness: 0.92 });
-  const darkSeat = new THREE.MeshStandardMaterial({ color: 0x293333, roughness: 0.9 });
-  const rail = new THREE.MeshStandardMaterial({ color: 0x394946, metalness: 0.67, roughness: 0.56 });
-  const palette = [0x685d55, 0xa59979, 0x365642, 0x899085, 0x564445, 0x4e6b73, 0x263440, 0x373b33, 0xada18a, 0x75593e];
-  const complexion = [0x704635, 0x9a6548, 0xb98362, 0xcba584, 0xaa7956, 0x574135];
-  const spectators: Spectator[] = [];
-  for (const end of [-1, 0, 1]) {
-    const sectionCount = end === 0 ? 5 : 2;
-    const seats = end === 0 ? 9 : 10;
-    const seatSpacing = 0.57;
-    const sectionWidth = seatSpacing * seats + 0.72;
-    const rotate = end * -Math.PI / 2;
-    const sectionBase = end === 0 ? -9.95 : -16.52;
-    for (let section = 0; section < sectionCount; section++) {
-      const center = (section - (sectionCount - 1) / 2) * sectionWidth;
-      for (let row = 0; row < 9; row++) {
-        const y = 0.2 + row * 0.4 + (row > 4 ? 0.28 : 0);
-        const z = sectionBase - row * 0.64 - (row > 4 ? 0.55 : 0);
-        const xFor = (seatX: number) => end === 0 ? seatX : end * -z;
-        const zFor = (seatX: number) => end === 0 ? z : end * seatX;
-        box(stands, concrete, end === 0 ? [sectionWidth, 0.45, 0.81] : [0.81, 0.45, sectionWidth], xFor(center), y, zFor(center));
-        box(stands, darkSeat, end === 0 ? [sectionWidth - 0.52, 0.24, 0.33] : [0.33, 0.24, sectionWidth - 0.52], xFor(center), y + 0.15, zFor(center));
-        if (row === 5) {
-          box(stands, rail, end === 0 ? [sectionWidth - 0.45, 0.041, 0.041] : [0.041, 0.041, sectionWidth - 0.45], xFor(center), y + 0.7, zFor(center));
+  const section = new THREE.Group();
+  stands.add(section);
+  const material = new THREE.MeshBasicMaterial({
+    map: canvasTexture(grandstand(), 4), toneMapped: false,
+  });
+  const frame = new THREE.MeshStandardMaterial({color:0x131925,roughness:.53,metalness:.25});
+  const rail = new THREE.MeshStandardMaterial({color:0x546374,roughness:.28,metalness:.68});
+  const lighting = new THREE.MeshBasicMaterial({color:0xd9eaff,toneMapped:false});
+  const layout = [
+    [0,0,0],[.12,.075,.09],[.6,5.3,6.28],[.6,5.46,6.46],
+    [.676,5.49,6.96],[.69,5.65,7.1],[1,10.2,11.86],
+  ];
+  const flashes: THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>[]=[];
+  const glow = document.createElement('canvas');
+  glow.width=glow.height=64;
+  const g=glow.getContext('2d')!;
+  const light=g.createRadialGradient(32,32,1,32,32,32);
+  light.addColorStop(0,'#ffffff');
+  light.addColorStop(.12,'#cef0ffef');
+  light.addColorStop(.25,'#89ccff70');
+  light.addColorStop(1,'#5f92ff00');
+  g.fillStyle=light;g.fillRect(0,0,64,64);
+  const lens = canvasTexture(glow);
+  const rng=seededRandom(452);
+  const blank = new THREE.PlaneGeometry(1.15,1.15);
+  for (const end of [true,false]) for (const sign of [-1,1]) {
+    const base=end?16.4:9.67, half=end?9.67:16.4;
+    const toWorld=(d:number, a:number, y:number):[number,number,number]=>
+      end?[sign*d, y, sign*a]:[-sign*a, y, sign*d];
+    const vertices:number[]=[], uv:number[]=[], indices:number[]=[];
+    const divisions=end?1:2;
+    for(let p=0;p<divisions;p++){
+      for (const [v,d,y] of layout) {
+        const i=vertices.length/3;
+        for (const edge of [0,1]) {
+          const a=(half+d)*(2*(p+edge)/divisions-1);
+          vertices.push(...toWorld(base+d,a,y-.015));
+          uv.push(edge,v);
         }
-        for (let col = 0; col < seats; col++) {
-          if (random() < 0.18) continue;
-          const x = center + (col - (seats - 1) / 2) * seatSpacing + (random() - 0.5) * 0.09;
-          spectators.push({
-            x: xFor(x), y: y + 0.54 + random() * 0.09, z: zFor(x), rotation: rotate + (random() - 0.5) * 0.25,
-            scale: 0.87 + random() * 0.26, sway: random() * Math.PI * 2, wave: random() < 0.22,
-            top: new THREE.Color(palette[Math.floor(random() * palette.length)]),
-            skin: new THREE.Color(complexion[Math.floor(random() * complexion.length)]),
-          });
-        }
+        if (v<1) indices.push(i,i+1,i+2,i+1,i+3,i+2);
       }
     }
-  }
-
-  const cloth = new THREE.MeshStandardMaterial({ roughness: 1 });
-  const heads = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 7, 5), cloth, spectators.length);
-  const bodies = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.18, 0.14, 2, 6), cloth, spectators.length);
-  heads.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  bodies.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  heads.frustumCulled = false;
-  bodies.frustumCulled = false;
-  stands.add(heads, bodies);
-  const dummy = new THREE.Object3D();
-
-  const homeShirtFlags = spectators.map(() => random() < 0.46);
-  const baseTops = spectators.map(s => s.top.clone());
-  for (let i = 0; i < spectators.length; i++) {
-    heads.setColorAt(i, spectators[i].skin);
-    bodies.setColorAt(i, spectators[i].top);
-  }
-
-  // Dynamic crowd camera flashbulbs triggered during highlights
-  const flashGeo = new THREE.PlaneGeometry(0.18, 0.18);
-  const flashes: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phase: number }[] = [];
-  for (let i = 0; i < 18; i++) {
-    const s = spectators[Math.floor((i * 73) % spectators.length)];
-    if (!s) continue;
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(flashGeo, mat);
-    mesh.position.set(s.x, s.y + 0.45, s.z);
-    mesh.rotation.y = s.rotation;
-    stands.add(mesh);
-    flashes.push({ mesh, mat, phase: i * 1.93 });
-  }
-
-  function setTeamColors(primaryHex?: string, accentHex?: string) {
-    const pColor = primaryHex ? new THREE.Color(primaryHex) : undefined;
-    const aColor = accentHex ? new THREE.Color(accentHex) : undefined;
-    for (let i = 0; i < spectators.length; i++) {
-      if (pColor && homeShirtFlags[i]) {
-        bodies.setColorAt(i, i % 5 === 0 && aColor ? aColor : pColor);
-      } else {
-        bodies.setColorAt(i, baseTops[i]);
-      }
-    }
-    if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
-  }
-
-  function animate(time: number, cheer: number, flashIntensity = 0) {
-    for (let i = 0; i < spectators.length; i++) {
-      const spectator = spectators[i];
-      const swing = Math.sin(time * 2.6 + spectator.sway);
-      const lift = spectator.wave ? cheer * (0.12 + 0.1 * swing) : 0;
-      dummy.scale.set(spectator.scale, spectator.scale, spectator.scale);
-      dummy.rotation.set(0, spectator.rotation, swing * (0.02 + lift * 0.4));
-      dummy.position.set(spectator.x, spectator.y + lift, spectator.z);
-      dummy.updateMatrix();
-      bodies.setMatrixAt(i, dummy.matrix);
-      dummy.scale.x *= 0.93;
-      dummy.position.y += 0.32 * spectator.scale;
-      dummy.updateMatrix();
-      heads.setMatrixAt(i, dummy.matrix);
-    }
-    heads.instanceMatrix.needsUpdate = true;
-    bodies.instanceMatrix.needsUpdate = true;
-    for (const f of flashes) {
-      const sparkle = flashIntensity > 0.05 && Math.sin(time * 28 + f.phase) > 0.45 ? flashIntensity * 0.85 : 0;
-      f.mesh.visible = sparkle > 0.02;
-      f.mat.opacity = sparkle;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    section.add(new THREE.Mesh(geometry,material));
+    const edgeBar=(d:number,y:number,h:number,mat:THREE.Material,thickness:number) => {
+      const size=2*(half+d);
+      box(section,mat,end?[thickness,h,size]:[size,h,thickness],...toWorld(base+d,0,y));
+    };
+    edgeBar(.012,.08,.16,frame,.085);
+    edgeBar(.05,1.003,.033,rail,.08);
+    edgeBar(5.21,6.245,.16,frame,.28);
+    edgeBar(5.54,7.09,.076,rail,.17);
+    edgeBar(10.12,11.88,.3,frame,.43);
+    for (let i=-5;i<=5;i++){
+      const a=i*(half+7)*.18;
+      box(section,lighting,end?[.07,.06,1.1]:[1.1,.06,.07],...toWorld(base+5.06,a,6.14));
+      const d=1.35+rng()*3.5;
+      const flash = new THREE.Mesh(blank,new THREE.MeshBasicMaterial({
+        map:lens,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false,toneMapped:false,
+      }));
+      flash.position.set(...toWorld(base+d-.14,(rng()*2-1)*(half+d-1),1+d*.99));
+      flash.rotation.y=end?-sign*Math.PI*.5:sign>0?Math.PI:0;
+      flash.visible=false;
+      flashes.push(flash);section.add(flash);
     }
   }
-  animate(0, 0, 0);
-  return { animate, setTeamColors };
+  mergeStaticMeshes(section,true);
+  let home:Team|undefined;
+  let full = decoded(patrons);
+  function paint() {
+    full = decoded(patrons);
+    material.map!.image = grandstand(home);
+    material.map!.needsUpdate = true;
+  }
+  function animate(time:number,cheer:number,flashIntensity:number){
+    if (!full && decoded(patrons)) paint();
+    material.color.setScalar(1+cheer*.14);
+    for (let i=0;i<flashes.length;i++){
+      const flash=flashes[i];
+      const t=Math.sin(time*23+i*3.712);
+      flash.visible=flashIntensity>.05 && t>.83;
+      if(flash.visible)flash.material.opacity=(t-.83)*5.3*flashIntensity;
+    }
+  }
+  return { animate, setTeam(t?:Team) {home=t;paint()} };
 }
+
 
 function makeJumbotron(indoor: THREE.Group) {
   const canvas = document.createElement('canvas');
@@ -407,46 +359,14 @@ export function makeArena() {
   const ground = box(group, stage, [84, 0.27, 65], 0, -0.15, 0);
   ground.receiveShadow = true;
 
-  const arenaWall = new THREE.MeshStandardMaterial({ color: 0x141e1d, roughness: 0.93 });
-  box(indoor, arenaWall, [45, 9, 0.5], 0, 4.5, -17.15);
-  const upperEdge = new THREE.MeshBasicMaterial({ color: 0x7b8c73 });
-  box(indoor, upperEdge, [44.7, 0.040, 0.1], 0, 5.18, -16.88);
-  const concourse = new THREE.MeshStandardMaterial({ color: 0x29342f, roughness: 0.91 });
-  const beam = new THREE.MeshStandardMaterial({ color: 0x394842, roughness: 0.67, metalness: 0.48 });
-  const light = new THREE.MeshBasicMaterial({ color: 0xf1eed7 });
-  box(indoor, concourse, [45, 0.63, 1.2], 0, 4.86, -16.96);
-  box(indoor, beam, [45, 0.10, 0.13], 0, 5.34, -16.57);
-  for (const x of [-15.2, -9.15, -3.05, 3.05, 9.15, 15.2]) {
-    box(indoor, beam, [0.12, 9.1, 0.23], x, 4.80, -17.18);
-    box(indoor, concourse, [3.53, 0.21, 0.48], x, 7.35, -16.65);
-    for (const offset of [-1.19, -0.4, 0.4, 1.19]) box(indoor, light, [0.58, 0.09, 0.055], x + offset, 7.34, -16.40);
-    box(indoor, light, [0.96, 0.033, 0.033], x, 5.15, -16.47);
-  }
-  for (const x of [-11.7, -5.95, 0, 5.95, 11.7]) {
-    box(indoor, concourse, [0.67, 0.14, 0.58], x, 0.14, -9.56);
-    box(indoor, beam, [0.045, 1.16, 0.045], x - 0.3, 0.65, -9.68);
-    box(indoor, beam, [0.045, 1.16, 0.045], x + 0.3, 0.65, -9.68);
-  }
   let ledTeamId = '';
-  let ledTexture = makeLEDTexture();
-  const led = new THREE.MeshBasicMaterial({ map: ledTexture });
-  box(indoor, stage, [28.8, 0.78, 0.48], 0, 0.43, -9.23);
-  const ledBoard = new THREE.Mesh(new THREE.PlaneGeometry(28.6, 0.6), led);
-  ledBoard.position.set(0, 0.45, -8.985);
-  indoor.add(ledBoard);
-  for (const x of [-10, 0, 10]) {
-    const table = box(indoor, stage, [3.6, 0.65, 0.62], x, 0.45, 9.76);
-    table.castShadow = true;
-  }
-  // High overhead rafters & back-wall banners clear of camera sightlines
-  for (const x of [-12, -4, 4, 12]) {
-    box(indoor, beam, [0.16, 0.24, 24], x, 16.5, -2);
-  }
-  const bannerMat = new THREE.MeshStandardMaterial({ color: 0x20352d, roughness: 0.85 });
-  const goldTrim = new THREE.MeshBasicMaterial({ color: 0xd9b86c });
-  for (const x of [-9.5, -5.5, 5.5, 9.5]) {
-    box(indoor, bannerMat, [1.25, 2.0, 0.04], x, 9.4, -16.3);
-    box(indoor, goldTrim, [1.25, 0.14, 0.05], x, 8.42, -16.3);
+  const truss = new THREE.MeshStandardMaterial({ color: 0x222731, roughness: .7, metalness: .48 });
+  const emitter = new THREE.MeshBasicMaterial({ color: 0xfffaff, toneMapped:false });
+  for (const z of [-8.9,8.9]) {
+    box(indoor,truss,[34,.48,.7],0,14.95,z);
+    for(let x=-15;x<=15;x+=2.5) {
+      for(let j=0;j<4;j++) box(indoor,emitter,[.32,.075,.51], x-.6+.4*j,14.67,z);
+    }
   }
   const jumbotron = makeJumbotron(indoor);
   const crowd = makeCrowd(indoor);
@@ -503,12 +423,7 @@ export function makeArena() {
       const nextId = homeTeam?.id ?? '';
       if (nextId === ledTeamId) return;
       ledTeamId = nextId;
-      const nextTexture = makeLEDTexture(homeTeam);
-      led.map = nextTexture;
-      led.needsUpdate = true;
-      ledTexture.dispose();
-      ledTexture = nextTexture;
-      crowd.setTeamColors(homeTeam?.color, homeTeam?.accent);
+      crowd.setTeam(homeTeam);
     },
     animate(time: number, cheer: number, state?: GameState) {
       if (indoor.visible) {

@@ -1,3 +1,6 @@
+import { part } from './polish.ts';
+import { drape, faceCanvas, headGeometry } from './anatomy.ts';
+import { decoded, faces } from './atlas.ts';
 import * as THREE from 'three';
 import type { GameEvent, GamePlayer, ShotMeterState, Team, Vec3 } from '../contracts/index.ts';
 import { appearanceFor } from './appearance.ts';
@@ -56,19 +59,19 @@ function profiledGeometry(profile: [number, number][], sides = 12, phiStart = 0,
 }
 
 export function makePlayerFactory(anisotropy = 2) {
-  const sphere = new THREE.SphereGeometry(1, 12, 9);
-  const upperArmGeometry = profiledGeometry([[-0.52, 0.4], [-0.45, 0.87], [-0.26, 1.14], [-0.02, 1.02], [0.28, 0.79], [0.5, 0.71]]);
+  const sphere = new THREE.SphereGeometry(1, 14, 10);
+  const upperArmGeometry = profiledGeometry([[-.58,.19],[-.52,.91],[-.42,1.13],[-.3,1.14],[-.13,.99],[.03,1.02],[.15,1.01],[.31,.85],[.52,.71]],16);
   const forearmGeometry = profiledGeometry([[-0.52, 0.77], [-0.28, 1.01], [-0.02, 0.91], [0.27, 0.74], [0.52, 0.6]]);
-  const thighGeometry = profiledGeometry([[-0.54, 0.86], [-0.42, 1.07], [-0.19, 1.03], [0.19, 0.94], [0.48, 0.85], [0.52, 0.8]]);
+  const thighGeometry = drape(profiledGeometry([[-.55,.84],[-.42,1.08],[-.25,1.12],[0,1.06],[.24,1.03],[.37,1.05],[.5,1.03],[.51,.78]],24),true);
   const shinGeometry = profiledGeometry([[-0.53, 0.69], [-0.36, 1.06], [-0.16, 1.08], [0.17, 0.79], [0.5, 0.47]]);
   const cuffGeometry = new THREE.CylinderGeometry(0.67, 1, 1, 16);
   // phiStart = -Math.PI/2 + linearV ensures front chest sits at u=0.25 (left-to-right) and back at u=0.75 (left-to-right)
-  const torsoGeometry = profiledGeometry(
-    [[0, 0.71], [0.095, 0.73], [0.25, 0.74], [0.46, 0.81], [0.7, 0.96], [0.84, 1.02], [0.93, 0.89], [1, 0.52]],
-    22,
+  const torsoGeometry = drape(profiledGeometry(
+    [[0,.725],[.05,.766],[.103,.754],[.15,.79],[.195,.782],[.25,.76],[.46,.832],[.60,.904],[.73,.967],[.84,.994],[.925,.869],[.97,.69],[1,.43]],
+    40,
     -Math.PI / 2,
     true,
-  );
+  ));
   const pelvisGeometry = profiledGeometry(
     [[-1, 0.82], [-0.45, 0.98], [0.25, 1.00], [0.75, 0.91], [1, 0.82]],
     18,
@@ -129,12 +132,15 @@ export function makePlayerFactory(anisotropy = 2) {
 
     const skin = new THREE.MeshStandardMaterial({
       color: app.skin,
-      roughness: 0.58,
+      roughness: 0.465,
     });
     const skinShade = material(app.skinShade, 0.72);
-    const lipMat = material(app.lipTone, 0.62);
+    let ready = decoded(faces);
+    const face = canvasTexture(faceCanvas(app), anisotropy);
+    const complexion = new THREE.MeshStandardMaterial({map:face,roughness:.55});
+    const cranium = headGeometry(app);
     const hair = material(app.hairColor, 0.92);
-    const eyeWhite = material(0xf3e8dc, 0.35);
+
 
     const kit = new THREE.Group();
     body.add(kit);
@@ -180,7 +186,7 @@ export function makePlayerFactory(anisotropy = 2) {
     chest.position.y = 1.142;
     chest.castShadow = true;
     kit.add(chest);
-    ellipsoid(kit, jerseyMat, [0.214, 0.058, 0.125], [0, 1.662, 0]);
+    ellipsoid(kit, piping, [.113,.014,.084], [0,1.712,0]);
     ellipsoid(kit, piping, [0.094, 0.017, 0.09], [0, 1.718, 0.012]);
 
     // Shorts pelvis mesh
@@ -192,9 +198,9 @@ export function makePlayerFactory(anisotropy = 2) {
 
     // Armhole shoulder piping rings
     for (const side of [-1, 1]) {
-      const strip = ellipsoid(kit, piping, [0.014, 0.218, 0.062], [side * 0.20, 1.407, 0]);
+      const strip = ellipsoid(kit, piping, [.012,.174,.046], [side*.205,1.36,0]);
       strip.rotation.z = side * -0.10;
-      const armhole = ellipsoid(kit, piping, [0.023, 0.075, 0.112], [side * 0.213, 1.613, 0.003]);
+      const armhole = ellipsoid(kit, piping, [.016,.082,.092], [side*.211,1.612,.003]);
       armhole.rotation.z = side * -0.15;
     }
 
@@ -205,33 +211,18 @@ export function makePlayerFactory(anisotropy = 2) {
     headGroup.scale.setScalar(app.headScale);
     body.add(headGroup);
 
-    const craniumW = 0.091 + (app.hash % 5) * 0.0016;
-    const head = ellipsoid(headGroup, skin, [craniumW, 0.119, 0.093], [0, 0.148, 0.003]);
+    const head = new THREE.Mesh(cranium, complexion);
     head.castShadow = true;
-    ellipsoid(headGroup, skin, [0.074 + (app.hash % 4) * 0.0015, 0.068, 0.08], [0, 0.102, 0.02]);
-    ellipsoid(headGroup, skin, [0.055, 0.035, 0.055], [0, 0.065, 0.04]);
-    const nose = ellipsoid(headGroup, skin, [0.016 + (app.hash % 5) * 0.0014, 0.035, 0.026], [0, 0.124, 0.089]);
-    nose.rotation.x = -0.16;
-    ellipsoid(headGroup, skin, [0.025, 0.015, 0.024], [0, 0.113, 0.105]);
-    ellipsoid(headGroup, lipMat, [0.028, 0.007, 0.01], [0, 0.08, 0.093]);
-
-    for (const side of [-1, 1]) {
-      ellipsoid(headGroup, skin, [0.017, 0.029, 0.019], [side * 0.097, 0.129, 0.002]);
-      ellipsoid(headGroup, skinShade, [0.008, 0.014, 0.012], [side * 0.108, 0.128, 0.004]);
-      ellipsoid(headGroup, skinShade, [0.024, 0.012, 0.009], [side * 0.04, 0.15, 0.083]);
-      const eye = ellipsoid(headGroup, eyeWhite, [0.017, 0.006, 0.009], [side * 0.04, 0.15, 0.084]);
-      eye.rotation.y = side * 0.29;
-      ellipsoid(headGroup, hair, [0.006, 0.007, 0.005], [side * 0.04, 0.15, 0.09]);
-      const brow = ellipsoid(headGroup, hair, [0.026, 0.005, 0.009], [side * 0.043, 0.168, 0.087]);
-      brow.rotation.z = side * 0.12;
+    headGroup.add(head);
+    for (const side of [-1,1]) {
+      const ear=ellipsoid(headGroup, skin,[.016,.03,.018],[side*.091,.128,-.003]);
+      ear.rotation.z=-side*.17;
+      ellipsoid(headGroup, skinShade,[.008,.017,.01],[side*.1,.129,.005]);
     }
 
     // 10 distinct 3D hairstyles
     const hStyle = app.hair;
-    if (hStyle === 'shaved') {
-      const cap = ellipsoid(headGroup, skinShade, [craniumW * 0.99, 0.044, 0.095], [0, 0.214, -0.008]);
-      cap.rotation.x = -0.14;
-    } else if (hStyle === 'buzz') {
+    if (hStyle === 'buzz') {
       const cap = ellipsoid(headGroup, hair, [0.096, 0.052, 0.10], [0, 0.215, -0.011]);
       cap.rotation.x = -0.15;
     } else if (hStyle === 'fade') {
@@ -285,25 +276,13 @@ export function makePlayerFactory(anisotropy = 2) {
       }
     }
 
-    // 5 facial hair styles
-    const fStyle = app.facialHair;
-    if (fStyle === 'stubble') {
-      ellipsoid(headGroup, skinShade, [0.069, 0.028, 0.044], [0, 0.064, 0.053]);
-    } else if (fStyle === 'goatee') {
-      ellipsoid(headGroup, hair, [0.036, 0.024, 0.026], [0, 0.052, 0.078]);
-      ellipsoid(headGroup, hair, [0.032, 0.008, 0.012], [0, 0.092, 0.094]);
-    } else if (fStyle === 'beard') {
-      const chin = ellipsoid(headGroup, hair, [0.066, 0.032, 0.045], [0, 0.061, 0.057]);
-      chin.rotation.x = -0.35;
-      for (const s of [-1, 1]) {
-        const jaw = ellipsoid(headGroup, hair, [0.021, 0.034, 0.042], [s * 0.071, 0.088, 0.032]);
-        jaw.rotation.x = -0.25;
+    if(app.facialHair==='fullBeard' || app.facialHair==='beard'){
+      const full=app.facialHair==='fullBeard';
+      ellipsoid(headGroup,hair,[.054,full?.026:.016,.045],[0,full?.034:.04,.055]);
+      for(const side of [-1,1]){
+        const jaw=ellipsoid(headGroup,hair,[.015,.044,.042],[side*.063,.065,.036]);
+        jaw.rotation.z=-side*.34;
       }
-    } else if (fStyle === 'fullBeard') {
-      const full = ellipsoid(headGroup, hair, [0.074, 0.046, 0.056], [0, 0.051, 0.058]);
-      full.rotation.x = -0.28;
-      ellipsoid(headGroup, hair, [0.042, 0.012, 0.018], [0, 0.092, 0.093]);
-      for (const s of [-1, 1]) ellipsoid(headGroup, hair, [0.024, 0.042, 0.046], [s * 0.075, 0.092, 0.032]);
     }
 
     if (app.headband) {
@@ -321,13 +300,34 @@ export function makePlayerFactory(anisotropy = 2) {
     const bands = new THREE.Mesh(cuffGeometry, piping);
     if (app.hash % 5 === 0) model.add(bands);
     const legs: Limb[] = [];
+    const contacts: THREE.Mesh[]=[];
+    const delts: THREE.Mesh[]=[];
+    const quads: THREE.Mesh[]=[];
 
     for (let index = 0; index < 2; index++) {
+      const contact = new THREE.Mesh(shadowGeometry,shadowMaterial);
+      contact.rotation.x=-Math.PI/2;
+      contact.renderOrder=2;
+      root.add(contact);
+      contacts.push(contact);
+      const shoulder=ellipsoid(model,skin,[.089*app.limbBulk,.09*app.limbBulk,.094*app.limbBulk],[0,0,0]);
+      shoulder.castShadow=true;
+      delts.push(shoulder);
+      const quad=new THREE.Mesh(thighGeometry,skin);
+      model.add(quad);
+      quads.push(quad);
       const upperArm = new THREE.Mesh(upperArmGeometry, skin);
       const lowerArm = new THREE.Mesh(forearmGeometry, skin);
       const elbow = ellipsoid(model, skin, [0.056 * app.limbBulk, 0.055 * app.limbBulk, 0.054 * app.limbBulk], [0, 0, 0]);
       const hand = new THREE.Group();
-      ellipsoid(hand, skin, [0.044, 0.069, 0.034], [0, -0.021, 0]);
+      ellipsoid(hand, skin, [.045,.055,.025], [0,-.022,0]);
+      for(let digit=0;digit<4;digit++){
+        const offset=(digit-1.5)*(index===0?1:-1);
+        const length=[.032,.043,.047,.04][digit];
+        const finger=ellipsoid(hand,skin,[.0097,length,.0105],[offset*.022,-.056-length*.76,.008]);
+        finger.rotation.z=offset*.086;
+        finger.rotation.x=-.18;
+      }
       const thumb = ellipsoid(hand, skin, [0.017, 0.039, 0.021], [index === 0 ? 0.038 : -0.038, -0.015, 0.015]);
       thumb.rotation.z = index === 0 ? 0.41 : -0.41;
       mergeStaticMeshes(hand, false);
@@ -411,6 +411,11 @@ export function makePlayerFactory(anisotropy = 2) {
     root.add(shadow, ring, meter, clampArc, statusRing, greenRing);
 
     function animate(gamePlayer: GamePlayer, tick: number, heldBall: Vec3 | undefined, selected: boolean, charge: number, event: GameEvent | undefined, greenPulse = 0, shotMeterInfo?: ShotMeterState | null) {
+      if(!ready && decoded(faces)) {
+        face.image=faceCanvas(app);
+        face.needsUpdate=true;
+        ready=true;
+      }
       const pose = motion(gamePlayer, tick, heldBall, charge, event);
       root.position.set(gamePlayer.position.x, 0, gamePlayer.position.z);
       model.rotation.y = Math.PI / 2 - pose.facing;
@@ -456,6 +461,7 @@ export function makePlayerFactory(anisotropy = 2) {
       model.position.y = pose.rise * normalScale;
       body.position.set(0, -pose.crouch, 0);
       body.rotation.set(pose.tilt, pose.twist, pose.roll);
+      headGroup.rotation.set(-pose.tilt*.76 - (gamePlayer.pose==='shoot'?.14:.035), -pose.twist*.65, -pose.roll*.78);
       body.position.z = -Math.sin(pose.tilt) * 1.29;
       body.position.x = Math.sin(pose.roll) * 1.29;
       shadow.scale.setScalar(1 + pose.rise * 0.62);
@@ -467,10 +473,19 @@ export function makePlayerFactory(anisotropy = 2) {
         start.set(legPose.start.x, legPose.start.y, legPose.start.z);
         joint.set(legPose.joint.x, legPose.joint.y, legPose.joint.z);
         end.set(legPose.end.x, legPose.end.y, legPose.end.z);
-        sleeve.copy(joint).lerp(start, 0.155);
-        segment(leg.upper, start, sleeve, 0.107 * app.limbBulk);
+        const contact = contacts[index];
+        const footHeight = Math.max(0, end.y + pose.rise - .109);
+        const contactSize = normalScale * Math.max(0, 1 - footHeight * 4);
+        contact.position.set(end.x * normalScale,.013,(end.z+.045) * normalScale).applyQuaternion(model.quaternion);
+        contact.rotation.z=model.rotation.y;
+        contact.scale.set(.18*contactSize,.38*contactSize,1);
+        contact.visible=contactSize>.02;
+        sleeve.copy(joint).lerp(start,.31);
+        segment(quads[index],sleeve,joint,.075*app.limbBulk);
+        sleeve.copy(joint).lerp(start, .258);
+        segment(leg.upper, start, sleeve, .115 * app.limbBulk);
         hem.copy(sleeve).lerp(start, 0.062);
-        segment(leg.trim!, hem, sleeve, 0.099 * app.limbBulk);
+        segment(leg.trim!, hem, sleeve, .122 * app.limbBulk);
         leg.joint.position.copy(joint);
         segment(leg.lower, joint, end, 0.07 * app.limbBulk);
         sleeve.copy(end).lerp(joint, 0.28);
@@ -488,7 +503,8 @@ export function makePlayerFactory(anisotropy = 2) {
         start.set(armPose.start.x, armPose.start.y, armPose.start.z);
         joint.set(armPose.joint.x, armPose.joint.y, armPose.joint.z);
         end.set(armPose.end.x, armPose.end.y, armPose.end.z);
-        segment(arm.upper, start, joint, 0.071 * app.limbBulk);
+        delts[index].position.copy(start);
+        segment(arm.upper, start, joint, .073 * app.limbBulk);
         arm.joint.position.copy(joint);
         segment(arm.lower, joint, end, 0.053 * app.limbBulk);
         if (arm.sleeve) {
@@ -509,10 +525,11 @@ export function makePlayerFactory(anisotropy = 2) {
 
     function dispose() {
       for (const mat of [
-        skin, skinShade, lipMat, hair, eyeWhite, jerseyMat, shortsMat, thighMat, piping,
+        skin, skinShade, complexion, hair, jerseyMat, shortsMat, thighMat, piping,
         sleeveMat, shoes, midsoleMat, sole, socks, laces, meterMaterial, clampArcMaterial,
         statusRingMaterial, greenRingMaterial,
       ]) mat.dispose();
+      face.dispose();
       jerseyTex.dispose();
       shortsTex.dispose();
       for (const geometry of bakedGeometries) geometry.dispose();
@@ -522,7 +539,21 @@ export function makePlayerFactory(anisotropy = 2) {
       });
     }
 
-    return { root, animate, dispose };
+    const reflections=[
+      part(chest, palette.base, .925,.61,.94,.5),
+      part(head,app.skin,.103,.14,.11,.145),
+      part(pelvis,palette.shortsBase,1,1,1),
+    ];
+    for(const leg of legs) reflections.push(
+      part(leg.upper,palette.shortsBase,1.1,.68,1.1),
+      part(leg.lower,leg.sleeve?'#1b1e21':app.skin,1,.66,1),
+      part(leg.tip,shoeBase,.09,.072,.165,.01,.047),
+    );
+    for(const arm of arms) reflections.push(
+      part(arm.upper,app.skin,1.04,.67,1.04),
+      part(arm.lower,arm.sleeve?'#1b1e21':app.skin,1,.69,1),
+    );
+    return { root, animate, dispose, reflections };
   }
 
   function dispose() {

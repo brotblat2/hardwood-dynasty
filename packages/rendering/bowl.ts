@@ -1,3 +1,4 @@
+import { decoded, patrons } from './atlas.ts';
 import type { Team } from '../contracts/index.ts';
 import { seededRandom } from './court.ts';
 
@@ -37,7 +38,39 @@ export function grandstand(team?: Team) {
     c.fill();
   };
   rect('#0b1423', 0, 0, 2048, 690);
-  for (let row = 0; row < 21; row++) {
+  if (decoded(patrons)) {
+    const photo = patrons;
+    const tier = (y: number, height: number, count: number, offset: number) => {
+      const width = 2048 / count;
+      for (let col = 0; col < count; col++) {
+        const x = col * width;
+        c.save();
+        c.translate(x + width / 2, y);
+        if (col % 2) c.scale(-1, 1);
+        const sw = Math.floor(photo.width * .425);
+        const sx = Math.floor((offset + col * .217) % .56 * photo.width);
+        c.drawImage(photo, sx, 0, sw, photo.height, -width / 2, 0, width + 1, height);
+        // Aisle with concrete treads, small step lights and hand rails.
+        const stair = -width / 2;
+        rect('#111720', stair, 0, 39, height);
+        for (let j=0; j<20; j++){
+          const step = Math.floor(height * j / 20);
+          rect('#303947',stair,step,39,4);
+          rect('#a8a9ac',stair,step,39,1);
+          if (j%2) rect('#ffeac6',stair+3,step+1,6,2);
+        }
+        rect('#81898d',stair+20,0,2,height);
+        rect('#10141a',stair+22,0,2,height);
+        c.restore();
+      }
+    };
+    tier(0,202,6,.1);
+    tier(236,385,4,.35);
+    const lights = c.createLinearGradient(0,0,2048,0);
+    for (let i=0; i<=16; i++) lights.addColorStop(i/16,i%2?'#10193700':'#070b1b65');
+    c.fillStyle=lights;
+    c.fillRect(0,0,2048,615);
+  } else for (let row = 0; row < 21; row++) {
     const y = 13 + row * 26 + (row >= 7 ? 55 : 0);
     rect('#394355', 0, y + 15, 2048, 3);
     for (let col = 0; col < 64; col++) {
@@ -78,9 +111,9 @@ export function grandstand(team?: Team) {
   }
   const shade = c.createLinearGradient(0, 0, 0, 690);
   shade.addColorStop(0, '#030717ef');
-  shade.addColorStop(0.4, '#050d1caf');
-  shade.addColorStop(0.87, '#060d2073');
-  shade.addColorStop(1, '#03091a8c');
+  shade.addColorStop(0.4, '#04091cbb');
+  shade.addColorStop(0.87, '#050d205c');
+  shade.addColorStop(1, '#04091a65');
   c.fillStyle = shade;
   c.fillRect(0, 0, 2048, 690);
   for (let i = 0; i < 135; i++) {
@@ -99,7 +132,12 @@ export function grandstand(team?: Team) {
   const ribbon = (y: number, h: number, word: string) => {
     rect('#070e18', 0, y - 9, 2048, h + 20);
     rect(main, 0, y, 2048, h);
-    rect('#010f2f61', 0, y, 2048, h);
+    const sheen=c.createLinearGradient(0,y,0,y+h);
+    sheen.addColorStop(0, '#5485cf41');
+    sheen.addColorStop(.48, '#03153540');
+    sheen.addColorStop(1,'#01071b9f');
+    c.fillStyle=sheen;
+    c.fillRect(0,y,2048,h);
     rect('#ffffffa9', 0, y, 2048, 2);
     rect(trim, 0, y + h - 4, 2048, 4);
     c.textAlign = 'center';
@@ -108,7 +146,10 @@ export function grandstand(team?: Team) {
     for (let i = 0; i < 4; i++) {
       const x = 256 + i * 512;
       c.fillStyle = 'white';
+      c.shadowColor = '#cceaff';
+      c.shadowBlur = 5;
       c.fillText(i % 2 ? word : 'HARDWOOD  DYNASTY', x, y + h * 0.52, 406);
+      c.shadowBlur = 0;
       for (let j = -1; j <= 1; j++) {
         c.save();
         c.translate(x + 247 + j * 13, y + 9);
@@ -121,5 +162,6 @@ export function grandstand(team?: Team) {
   };
   ribbon(203, 36, (team?.name ?? 'DYNASTY').toUpperCase());
   ribbon(615, 64, (team?.city ?? 'HOME COURT').toUpperCase());
+  for (let x = 0; x < 2048; x += 3) rect('#030c1935',x,615,1,64);
   return sheet;
 }

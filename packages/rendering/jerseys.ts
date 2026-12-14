@@ -225,6 +225,7 @@ function drawPattern(ctx: CanvasRenderingContext2D, W: number, H: number, p: Kit
     }
   } else if (p.pattern === 'sash') {
     ctx.save();
+    ctx.globalAlpha=.27;
     ctx.fillStyle = p.accent;
     ctx.beginPath();
     ctx.moveTo(0, H * 0.76);
@@ -286,6 +287,55 @@ function drawPattern(ctx: CanvasRenderingContext2D, W: number, H: number, p: Kit
   }
 }
 
+// A shared fabric pass for the diffuse atlas. Folds concentrate at the
+// tucked waist and under the arm, with the player lettering on the cloth.
+function knit(ctx:CanvasRenderingContext2D, size:number, shorts:boolean) {
+  ctx.save();
+  ctx.scale(size/512,size/512);
+  for(const center of [128,384]){
+    const sides=ctx.createLinearGradient(center-128,0,center+128,0);
+    for (const [p,c] of [[0,'#080e1d62'],[.18,'#17213023'],[.38,'#ffffff0b'],[.67,'#ffffff03'],[.89,'#121a2828'],[1,'#0b122256']] as const) sides.addColorStop(p,c);
+    ctx.fillStyle=sides;
+    ctx.fillRect(center-128,0,256,512);
+    for(const sign of [-1,1]){
+      ctx.save();
+      ctx.translate(center,0);
+      ctx.scale(sign,1);
+      for(let i=0;i<9;i++){
+        const x=12+12.3*i;
+        const y=shorts?24:510;
+        const end=shorts?458:Math.max(106,349-20*i+54*Math.sin(i*14));
+        const dx=34*Math.cos(13.55*i);
+        const fold=ctx.createLinearGradient(x,y,x+12,y);
+        fold.addColorStop(0,'#08102000');
+        fold.addColorStop(.36,'#06122b36');
+        fold.addColorStop(.65,'#ffffff25');
+        fold.addColorStop(1,'#ffffff00');
+        ctx.beginPath();
+        ctx.moveTo(x,y);
+        ctx.bezierCurveTo(x+dx,y*.8+end*.2,x-13,end+53,x+dx,end);
+        ctx.bezierCurveTo(x+10,end+63,x+dx+10,y*.8+end*.2,x+12,y);
+        ctx.fillStyle=fold;
+        ctx.fill();
+      }
+      for(let j=0;j<5;j++){
+        const y=shorts?j*71+95:468-j*26;
+        const gradient=ctx.createLinearGradient(70,y,70,y+18);
+        gradient.addColorStop(0,'#09122500');gradient.addColorStop(.53,'#09122540');
+        gradient.addColorStop(.72,'#ffffff25');gradient.addColorStop(1,'#ffffff00');
+        ctx.beginPath();
+        ctx.moveTo(118,y-10);ctx.quadraticCurveTo(52,y+8,16,y+24);
+        ctx.quadraticCurveTo(65,y+12,118,y+16);
+        ctx.fillStyle=gradient;ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+  ctx.fillStyle='#1e224412';
+  for(let y=1;y<512;y+=5) for(let x=y%4;x<512;x+=5) ctx.fillRect(x,y,1.5,2);
+  ctx.restore();
+}
+
 export function makeJerseyTexture(team: Team, player: GamePlayer, palette: KitPalette, anisotropy = 2) {
   const W = 512;
   const H = 512;
@@ -322,9 +372,10 @@ export function makeJerseyTexture(team: Team, player: GamePlayer, palette: KitPa
   }
 
   // Front chest (centered at x = 128)
-  const wordSize = palette.wordmark.length > 7 ? 24 : 29;
-  drawArchedWord(ctx, palette.wordmark, 128, 126, 14, wordSize, palette.ink, palette.outline);
-  drawOutlinedText(ctx, String(player.profile.number), 128, 252, '900 138px sans-serif', palette.ink, palette.outline, 7, 178);
+  const wordSize = palette.wordmark.length > 7 ? 27 : 32;
+  const outline = colorDistance(palette.ink,palette.outline)<165 ? palette.base : palette.outline;
+  drawArchedWord(ctx, palette.wordmark, 128, 126, 14, wordSize, palette.ink, outline);
+  drawOutlinedText(ctx, String(player.profile.number), 128, 259, '900 152px sans-serif', palette.ink, outline, 10, 178);
 
   // Back collar crest
   ctx.fillStyle = palette.trim;
@@ -337,7 +388,7 @@ export function makeJerseyTexture(team: Team, player: GamePlayer, palette: KitPa
   const lastName = (parts.length > 1 ? parts.slice(1).join(' ') : parts[0]).toUpperCase();
   const namePx = lastName.length > 9 ? 23 : lastName.length > 6 ? 27 : 31;
   drawArchedWord(ctx, lastName, 384, 114, 11, namePx, palette.ink, palette.outline);
-  drawOutlinedText(ctx, String(player.profile.number), 384, 254, '900 162px sans-serif', palette.ink, palette.outline, 8, 194);
+  drawOutlinedText(ctx, String(player.profile.number), 384, 258, '900 177px sans-serif', palette.ink, outline, 11, 178);
 
   // Authentic waist jock tag on lower-right front
   ctx.fillStyle = '#18191d';
@@ -349,6 +400,7 @@ export function makeJerseyTexture(team: Team, player: GamePlayer, palette: KitPa
   ctx.textAlign = 'center';
   ctx.fillText(team.abbreviation.slice(0, 3), 213, 460);
 
+  knit(ctx,W,false);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = anisotropy;
@@ -390,6 +442,7 @@ export function makeShortsTexture(_team: Team, palette: KitPalette, anisotropy =
   ctx.fillRect(0, S - 16, S, 16);
   ctx.fillStyle = palette.trim;
   ctx.fillRect(0, S - 20, S, 4);
+  knit(ctx,S,true);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

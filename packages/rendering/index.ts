@@ -8,9 +8,10 @@ import { resolveKitPalette } from './jerseys.ts';
 import { courtMovement } from './input-view.ts';
 import { createCanvasFallback } from './fallback.ts';
 import { makeGameCamera } from './camera.ts';
+import { courtPolish, part } from './polish.ts';
 import { motionEvents } from './motion.ts';
 
-export type Camera = 'broadcast' | '2k' | 'baseline' | 'courtside' | 'player' | 'cinematic' | 'rim' | 'track';
+export type Camera = 'broadcast' | '2k' | 'baseline' | 'courtside' | 'player' | 'cinematic' | 'rim' | 'track' | 'focus';
 export type Quality = 'low' | 'high';
 export type RendererOptions = { quality?: Quality; camera?: Camera };
 export type RenderHints = { passTargetId?: string };
@@ -84,7 +85,7 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
 
   webgl.outputColorSpace = THREE.SRGBColorSpace;
   webgl.toneMapping = THREE.ACESFilmicToneMapping;
-  webgl.toneMappingExposure = 1.04;
+  webgl.toneMappingExposure = .92;
   webgl.shadowMap.type = THREE.PCFSoftShadowMap;
   const element = webgl.domElement;
   element.style.display = 'block';
@@ -97,7 +98,7 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
   let cameraMode: Camera = options.camera ?? 'broadcast';
   let quality: Quality = options.quality ?? 'high';
   const scene = new THREE.Scene();
-  const indoorColor = new THREE.Color(0x121918);
+  const indoorColor = new THREE.Color(0x060d19);
   const outdoorColor = new THREE.Color(0x293d45);
   scene.background = indoorColor;
   scene.fog = new THREE.FogExp2(indoorColor, 0.012);
@@ -119,9 +120,9 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
   const ballAxis = new THREE.Vector3();
   const ballTurn = new THREE.Quaternion();
 
-  const ambient = new THREE.HemisphereLight(0xffecd2, 0x5c7278, 1.38);
+  const ambient = new THREE.HemisphereLight(0xfff5e9, 0x88664e, 1.05);
   scene.add(ambient);
-  const key = new THREE.DirectionalLight(0xfff0df, 2.75);
+  const key = new THREE.DirectionalLight(0xfff0df, 2.23);
   key.position.set(-6.4, 16, 8);
   key.castShadow = true;
   key.shadow.camera.left = -17;
@@ -134,10 +135,10 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
   key.shadow.normalBias = 0.018;
   key.shadow.bias = -0.00007;
   key.shadow.radius = 2;
-  const fill = new THREE.DirectionalLight(0xdbeeff, 1.18);
+  const fill = new THREE.DirectionalLight(0xe4eeff, .84);
   fill.position.set(7, 9, -12);
-  const rimLight = new THREE.DirectionalLight(0xc8e4ff, 1.05);
-  rimLight.position.set(0, 11, -13);
+  const rimLight = new THREE.DirectionalLight(0xc8e4ff, 1.42);
+  rimLight.position.set(-3, 5, -15);
   const bounce = new THREE.DirectionalLight(0xffd69a, 0.28);
   bounce.position.set(2.3, -4.2, 7);
   scene.add(key, fill, rimLight, bounce);
@@ -155,7 +156,9 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
   const projectedFeet = new THREE.Vector3();
   const projectedHead = new THREE.Vector3();
   const projectedTemp = new THREE.Vector3();
-  scene.add(arena.group, court, hoops.group, ball);
+  const lacquer = courtPolish(court,webgl);
+  const ballParts = [part(ball,'#b85417',.122,.122,.122)];
+  scene.add(arena.group, court, hoops.group, ball, lacquer.film);
 
   const ballShadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.17, 24),
@@ -228,6 +231,7 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
     const key = blacktop ? 'blacktop' : `team:${homeTeam?.id ?? 'default'}`;
     if (floorKey === key) return;
     floorKey = key;
+    lacquer.film.visible = !blacktop;
     arena.setOutdoor(blacktop);
     arena.setTeam(blacktop ? undefined : homeTeam);
     hoops.setOutdoor(blacktop);
@@ -235,14 +239,14 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
     const fog = scene.fog as THREE.FogExp2;
     fog.color.copy(scene.background);
     fog.density = blacktop ? 0.014 : 0.012;
-    ambient.color.set(blacktop ? 0xd0edff : 0xffecd2);
+    ambient.color.set(blacktop ? 0xd0edff : 0xfff6ef);
     keyLight(blacktop);
     if (!textures.has(key)) textures.set(key, makeCourtTexture(blacktop, anisotropy, homeTeam));
     const parquet = !blacktop && homeTeam?.abbreviation.toUpperCase() === 'BOS';
     const mapsKey = blacktop ? 'blacktop' : parquet ? 'parquet' : 'maple';
     if (!courtMapsCache.has(mapsKey)) courtMapsCache.set(mapsKey, makeCourtMaps(blacktop, anisotropy, parquet));
     const maps = courtMapsCache.get(mapsKey)!;
-    court.material.roughness = blacktop ? 0.86 : 0.34;
+    court.material.roughness = blacktop ? 0.86 : 0.64;
     court.material.map = textures.get(key)!;
     court.material.bumpMap = maps.bumpMap;
     court.material.roughnessMap = maps.roughnessMap;
@@ -250,7 +254,7 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
   }
 
   function keyLight(blacktop: boolean) {
-    key.color.set(blacktop ? 0xffdfb3 : 0xfff0d8);
+    key.color.set(blacktop ? 0xffdfb3 : 0xfff6ed);
   }
 
   function draw(state: GameState, selectedId?: string, hints?: RenderHints) {
@@ -373,6 +377,15 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
     ballShadow.position.set(position.x, 0.014, position.z);
     ballShadow.scale.setScalar(1 + Math.min(position.y, 8) * 0.18);
     ballShadow.material.opacity = 0.25 / (1 + position.y * 0.24);
+    if(lacquer.film.visible) {
+      for(const actor of players.values()){
+        actor.root.updateMatrixWorld();
+        lacquer.project(actor.reflections);
+      }
+      ball.updateMatrixWorld();
+      lacquer.project(ballParts);
+      lacquer.draw(perspective,lastWidth,lastHeight,quality);
+    }
     webgl.render(scene, perspective);
   }
 
@@ -419,6 +432,7 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
       maps.bumpMap.dispose();
       maps.roughnessMap.dispose();
     }
+    lacquer.dispose();
     key.shadow.dispose();
     releaseScene(scene);
     webgl.dispose();

@@ -137,6 +137,7 @@ export function Replay({
         <select aria-label="Replay angle" value={angle} onChange={(e) => setAngle(e.target.value as Camera)}>
           <option value="track">Tracking</option>
           <option value="rim">Rim cam</option>
+          <option value="focus">Close-up</option>
           <option value="cinematic">Cinema</option>
           <option value="courtside">Courtside</option>
           <option value="broadcast">Broadcast</option>

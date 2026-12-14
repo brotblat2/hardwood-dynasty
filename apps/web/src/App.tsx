@@ -64,6 +64,12 @@ function CourtPreview() {
       const preview = createEngine([demoTeams[0], demoTeams[1]], { mode: 'regulation' });
       const renderer = createRenderer(target, { camera: 'courtside', quality: 'low' });
       renderer.draw(preview.state);
+      // Repaint this still preview when the two optional textures decode.
+      void import('../../../packages/rendering/atlas.ts').then(({faces,patrons})=>{
+        for (const image of [faces,patrons]) if(image) {
+          void image.decode().then(()=>{if(active)renderer.draw(preview.state)}).catch(()=>{});
+        }
+      });
       const observer = new ResizeObserver(() => renderer.draw(preview.state));
       observer.observe(target);
       cleanup = () => { observer.disconnect(); renderer.dispose(); };

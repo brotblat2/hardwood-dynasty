@@ -55,7 +55,21 @@ export function makeGameCamera(camera: PerspectiveCamera) {
     const targetAttack = confirmedAttack;
 
     let fov = 38;
-    if (state.freeThrow && view !== 'player' && view !== 'cinematic') {
+    if (view === 'focus') {
+      // Hold the shooter after the release. A sideline offset keeps the
+      // primary defender out of the center of the portrait.
+      const last = state.events.findLast(e => (e.type==='shot'||e.type==='pass') && e.playerId);
+      const subject = actor ?? state.players.find(p=>p.id===last?.playerId) ??
+        state.players.find(p=>p.side===state.possession) ?? state.players[0];
+      const focus = subject?.position ?? at;
+      const forward = half ? 1 : attackSign(subject?.side ?? state.possession);
+      const scale = MathUtils.clamp(.76/camera.aspect,1,1.85);
+      const reach = state.ball.kind==='shot' ? MathUtils.smoothstep(state.ball.position.y,1.2,3.5) : 0;
+      const lift = MathUtils.clamp((state.ball.position.y-1.8)*.34,0,.61);
+      target.set(focus.x + forward*.075,1.25+lift,focus.z);
+      position.set(focus.x+forward*(2.29+reach*.26)*scale,1.43+lift*.58,focus.z+forward*2.28*scale);
+      fov=40;
+    } else if (state.freeThrow && view !== 'player' && view !== 'cinematic') {
       const shooter = state.players.find((player) => player.id === state.freeThrow!.shooterId);
       if (shooter) {
         const ftAttack = half ? 1 : attackSign(shooter.side);
@@ -211,7 +225,7 @@ export function makeGameCamera(camera: PerspectiveCamera) {
 
     const settle = reset
       ? 1
-      : 1 - Math.exp(-dt * (view === 'player' || view === 'track' ? 9 : view === '2k' ? 8.6 : 5.2));
+      : 1 - Math.exp(-dt * (view === 'focus' ? 13 : view === 'player' || view === 'track' ? 9 : view === '2k' ? 8.6 : 5.2));
     // Retain radius during a turnover. Lerp along a chord otherwise drags
     // the camera through the paint during the 180 degree change of ends.
     if (view === '2k' && !reset && !state.freeThrow && Math.abs(desiredAngle - camAngle) > 0.012) {

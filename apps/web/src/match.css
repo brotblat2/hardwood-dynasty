@@ -754,3 +754,12 @@
   clip-path: polygon(0 0, 100% 50%, 0 100%, 26% 50%);
   background: var(--lime);
 }
+
+/* Keep optical falloff behind the score, controls and projected indicators. */
+.match .court-stage::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 78% 79% at 50% 51%, transparent 42%, rgba(13,17,28,.055) 70%, rgba(4,8,18,.31) 100%);
+}

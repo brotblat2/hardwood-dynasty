@@ -96,17 +96,17 @@ export function makeCourtTexture(blacktop: boolean, anisotropy: number, homeTeam
       let x = -lx;
       while (x < lx) {
         const w = Math.min(row % 2 === 0 && x === -lx ? 0.5 + random() * 1.5 : 1.25 + random() * 3.5, lx - x);
-        const lightness = 68 + random() * 9 + 2.2 * Math.sin(row * 0.43);
-        ctx.fillStyle = `hsl(${35 + random() * 5} ${53 + random() * 10}% ${lightness}%)`;
-        ctx.fillRect(x, z, w, h);
-        ctx.fillStyle = '#51321e2b';
+        const lightness = 63 + random() * 10 + 1.55 * Math.sin(row * 0.43);
+        ctx.fillStyle = `hsl(${31 + random() * 6} ${48 + random() * 13}% ${lightness}%)`;
+        ctx.fillRect(x-.002, z-.004, w+.005, h+.012);
+        ctx.fillStyle = '#52352125';
         ctx.fillRect(x, z, w, 0.01);
         ctx.fillRect(x, z, 0.012, h);
-        for (let i = 0; i < 5; i++) {
+        for (let i = 0; i < 13; i++) {
           const grainZ = z + h * random();
           const grainX = x + w * random();
           const grainW = (x + w - grainX) * random();
-          ctx.strokeStyle = i % 2 ? '#532c181b' : '#fff0bb32';
+          ctx.strokeStyle = i % 2 ? '#532c181f' : '#fff0bb35';
           ctx.lineWidth = 0.003 + random() * 0.008;
           ctx.beginPath();
           ctx.moveTo(grainX, grainZ);
@@ -141,7 +141,7 @@ export function makeCourtTexture(blacktop: boolean, anisotropy: number, homeTeam
     ctx.fillRect(-lx, -wz, COURT.length, COURT.width);
   }
 
-  const ink = blacktop ? '#cbdfd9' : '#f8eed4';
+  const ink = blacktop ? '#cbdfd9' : '#fff9ec';
   const paint = blacktop ? '#294e50' : teamPaint;
   if (!blacktop) {
     ctx.strokeStyle = homeTeam ? teamAccent : '#829b77';
@@ -272,15 +272,20 @@ export function makeCourtTexture(blacktop: boolean, anisotropy: number, homeTeam
     ctx.beginPath();
     ctx.rect(-lx, -wz, COURT.length, COURT.width);
     ctx.clip();
+    // The painted key has the same wood seams as the rest of the court.
+    for(let z=-wz;z<wz;z+=.145){
+      ctx.fillStyle=random()>.42?'#ffffff09':'#120e1b0b';
+      ctx.fillRect(-lx,z,lx*2,.145);
+    }
     for (const x of [-11.2, -7.6, -3.8, 0, 3.8, 7.6, 11.2]) {
       for (const z of [-6.25, 3.8]) {
         ctx.save();
         ctx.translate(x, z);
         ctx.scale(1.55, 0.52);
         const reflection = ctx.createRadialGradient(0, 0, 0.04, 0, 0, 1.43);
-        reflection.addColorStop(0, '#fff7d774');
-        reflection.addColorStop(0.23, '#fff4d653');
-        reflection.addColorStop(0.58, '#ffeac82d');
+        reflection.addColorStop(0, '#fffbea54');
+        reflection.addColorStop(0.23, '#fff5ea34');
+        reflection.addColorStop(0.58, '#ffeade1d');
         reflection.addColorStop(1, '#fff4d600');
         ctx.fillStyle = reflection;
         ctx.fillRect(-1.45, -1.45, 2.9, 2.9);
@@ -314,14 +319,14 @@ export function makeCourtTexture(blacktop: boolean, anisotropy: number, homeTeam
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '800 1px sans-serif';
+  ctx.font = '900 1.08px sans-serif';
   const leftBaseline = blacktop ? 'BLACKTOP' : homeTeam ? homeTeam.city.toUpperCase() : 'HARDWOOD';
   const rightBaseline = blacktop ? 'STREETBALL' : homeTeam ? homeTeam.name.toUpperCase() : 'DYNASTY';
   for (const [side, title] of [[-1, leftBaseline], [1, rightBaseline]] as const) {
     ctx.save();
     ctx.translate(side * (lx + 0.76), 0);
     ctx.rotate(side * Math.PI / 2);
-    ctx.fillStyle = blacktop ? '#cce3d7' : '#ead2a0';
+    ctx.fillStyle = blacktop ? '#cce3d7' : '#fffaf2';
     ctx.fillText(title, 0, 0, COURT.width - 1.5);
     ctx.restore();
   }
@@ -408,7 +413,7 @@ export function makeBall(anisotropy: number) {
   const ctx = canvas.getContext('2d')!;
   const bCtx = bumpCanvas.getContext('2d')!;
   const random = seededRandom(6);
-  ctx.fillStyle = '#d27128';
+  ctx.fillStyle = '#c65d20';
   ctx.fillRect(0, 0, 512, 256);
   bCtx.fillStyle = '#909090';
   bCtx.fillRect(0, 0, 512, 256);
@@ -420,8 +425,8 @@ export function makeBall(anisotropy: number) {
     bCtx.fillStyle = i % 2 ? '#e0e0e0' : '#4a4a4a';
     bCtx.fillRect(px, py, 1.6, 1.6);
   }
-  ctx.strokeStyle = '#341b13';
-  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#241712';
+  ctx.lineWidth = 4;
   bCtx.strokeStyle = '#181818';
   bCtx.lineWidth = 6;
   for (const x of [0, 128, 256, 384, 512]) {
@@ -442,7 +447,7 @@ export function makeBall(anisotropy: number) {
   bumpMap.anisotropy = anisotropy;
 
   const ball = new THREE.Mesh(
-    new THREE.SphereGeometry(0.122, 24, 16),
+    new THREE.SphereGeometry(0.122, 36, 26),
     new THREE.MeshStandardMaterial({
       map: canvasTexture(canvas, anisotropy),
       bumpMap,

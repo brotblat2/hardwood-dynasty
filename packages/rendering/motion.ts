@@ -195,16 +195,23 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
     const gPhase = action?.gatherPhase ?? (charge > 0 ? clamp(charge / 0.62, 0, 1) : 0);
     const euroWeave = euroShot ? Math.sin(gPhase * Math.PI * 2) * 0.24 : 0;
     const gatherDip = charge > 0 ? clamp(1 - Math.max(0, charge - 0.22) / 0.16, 0, 1) : 0;
-    const crouch = .036 + (action?.landing??0)*.17+(action?.burst??0)*.09+brake*.103 + Math.abs(sideLoad)*.045 + movement * 0.105 + screen * 0.12 + gather * (1 - shot) * gatherDip * 0.14 +
+    // Shift the hips over a staggered base instead of locking the limbs
+    // between actions. Phase and lead foot stay consistent in replays.
+    const breathing = Math.sin(tick*.049 + hash%29);
+    const ready = (1 - MathUtils.smoothstep(movement, .02, .53)) *
+      (1-clamp(Math.max(gather,contest,screen,slide,intenseD,postUp,boxOut,shot,stumble,jump*3),0,1));
+    const open = ready*(1-dribble);
+    const lead = hash%2 ? -1 : 1;
+    const crouch = .036 + open*(.062+.008*breathing)+ (action?.landing??0)*.17+(action?.burst??0)*.09+brake*.103 + Math.abs(sideLoad)*.045 + movement * 0.105 + screen * 0.12 + gather * (1 - shot) * gatherDip * 0.14 +
       slide * 0.10 + intenseD * 0.15 + boxOut * 0.18 + bodyUp * 0.12 + postUp * 0.16 + pumpFake * 0.14 +
       tripleThreat * 0.13 + deadDribble * 0.07 + stumble * 0.18 + moveCrouch + Math.abs(dribbleGroove) * 0.03 * dribble;
     pose.rise = jump + moveRise + (0.008 + (1 - Math.cos(stride * 2)) * 0.023) * run;
     pose.crouch = crouch;
-    pose.tilt = .045 + (action?.burst??0)*.16+forwardLoad*.148 + run * 0.17 + screen * 0.12 + boxOut * 0.14 + gather * 0.08 + stealSwipe * 0.28 +
+    pose.tilt = .045 + ready*(.132+.011*breathing) + (action?.burst??0)*.16+forwardLoad*.148 + run * 0.17 + screen * 0.12 + boxOut * 0.14 + gather * 0.08 + stealSwipe * 0.28 +
       bodyUp * 0.18 + intenseD * 0.10 + postUp * 0.22 + flyBy * 0.42 + (dunk ? activeShot * 0.24 : 0) -
       (fadeOrStepBack ? activeShot * 0.36 : 0) + moveTilt + stumble * Math.cos(tick * 0.42) * 0.18;
-    pose.roll = -sideLoad*.13 - lateral * run * 0.11 + Math.sin(stride) * run * 0.035 + moveRoll + euroWeave + dribbleGroove * 0.045 * dribble + stumble * Math.sin(tick * 0.55) * 0.34;
-    pose.twist = Math.sin(stride) * 0.1 * run + stealSwipe * 0.35 + (activePassStyle === 'flashy' ? passing * 0.62 : 0) +
+    pose.roll = open*(lead*.027+breathing*.022)-sideLoad*.13 - lateral * run * 0.11 + Math.sin(stride) * run * 0.035 + moveRoll + euroWeave + dribbleGroove * 0.045 * dribble + stumble * Math.sin(tick * 0.55) * 0.34;
+    pose.twist = open*lead*.145+Math.sin(stride) * 0.1 * run + stealSwipe * 0.35 + (activePassStyle === 'flashy' ? passing * 0.62 : 0) +
       (hookShot ? activeShot * 0.52 : reverseShot ? activeShot * 0.42 : highFinish ? shot * 0.19 : 0) + moveTwist + bodyUp * 0.14 + postUp * 0.26;
 
     for (let i = 0; i < 2; i++) {
@@ -215,7 +222,7 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
       // Load the outside foot as the ball drops, then push into the new lane.
       const plant = dm === 'crossover' && sign === -mDir ? moveArc : 0;
       const lift = Math.max(0, Math.cos(step)) ** 1.6 * run * 0.31 * (1 - plant);
-      const spacing = thickness * 0.148 + Math.max(0,-sign*sideLoad)*.094 + brake*.083 + screen * 0.16 + slide * 0.14 + intenseD * 0.16 + boxOut * 0.20 +
+      const spacing = thickness * 0.148 + ready*.096 + Math.max(0,-sign*sideLoad)*.094 + brake*.083 + screen * 0.16 + slide * 0.14 + intenseD * 0.16 + boxOut * 0.20 +
         plant * 0.12 + bodyUp * 0.12 + postUp * 0.17 + deadDribble * 0.08 + stumble * 0.18 + (dm === 'betweenLegs' ? moveArc * 0.15 : 0);
       const scissor = dm === 'betweenLegs' ? (sign === mDir ? 1 : -1) * moveArc * 0.36
         : dm === 'jab' && sign === mDir ? moveArc * 0.34
@@ -231,7 +238,7 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
         0.077 + swing * direction * 0.62 + crouch * 0.72 + scissor * 0.6 + fadeLeg * 0.5);
       change(leg.end, sign * spacing + swing * lateral * 0.48 + stumble * sign * 0.14,
         0.105 + lift + jump * (sign === 1 ? 0.14 : 0.34) + Math.max(0, euroKnee) * 0.5 + dunkTuck,
-        swing * direction * (1 - Math.abs(lateral) * 0.54) - jump * (sign === 1 ? -0.2 : 0.46) + scissor + fadeLeg + flyLegZ);
+        ready*sign*lead*.111+swing * direction * (1 - Math.abs(lateral) * 0.54) - jump * (sign === 1 ? -0.2 : 0.46) + scissor + fadeLeg + flyLegZ);
       leg.pitch = -Math.cos(step) * run * 0.34 + jump * 0.27;
 
       // Match plant and drive knees to the hand doing the finish.
@@ -245,11 +252,14 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
       plantFeet[i](leg,player.position,pose.facing,scale,step,run,jump,reset||!!dm);
       const arm = arms[i];
       const shoulder = sign * 0.231 * thickness;
-      change(arm.start, shoulder, 1.612 - crouch, (1.612 - 1.29) * pose.tilt - shoulder * pose.twist);
+      change(arm.start, shoulder-(1.612-1.29)*pose.roll, 1.612 - crouch, (1.612 - 1.29) * pose.tilt - shoulder * pose.twist);
       change(arm.joint, sign * (0.268 * thickness + run * 0.024), 1.345 - crouch + run * 0.091,
         -swing * 0.58 + run * 0.048);
       change(arm.end, sign * (0.285 * thickness + run * 0.021), 1.086 - crouch + run * 0.28,
         -swing * 0.73 + run * 0.25 + 0.036);
+      blend(arm.joint, sign*(.309 + .023*lead*sign), 1.34-crouch, .022+sign*.041*lead,open);
+      blend(arm.end, sign*(.354+.046*breathing), 1.166-crouch+.052*sign*lead+.024*breathing,
+        .237+sign*.051*lead,open);
       blend(arm.joint, sign * 0.332, 1.304 - crouch, 0.087, screen);
       blend(arm.end, sign * 0.075, 1.22 - crouch, 0.237, screen);
       blend(arm.joint, sign * 0.42, 1.34 - crouch, 0.08, slide);

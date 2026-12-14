@@ -1,4 +1,4 @@
-import { smartTarget } from '../../../packages/live/ball.ts';
+import { passChoice } from './pass-choice.ts';
 import { createReel } from './highlights.ts';
 import { Replay, record } from './Replay.tsx';
 import './match.css';
@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import type { Control, DefenseScheme, GameConfig, GameState, OffensePlay, RoomInfo, ScreenMode, Side, Team } from '../../../packages/contracts/index.ts';
 import { TICK_RATE, COURT, attackSign } from '../../../packages/contracts/index.ts';
 import {
-  IDEAL_RELEASE, selectPassTarget, captureFrame, interpolateState,
+  IDEAL_RELEASE, captureFrame, interpolateState,
 } from '../../../packages/game-engine/index.ts';
 import type { PrevFrame } from '../../../packages/game-engine/index.ts';
 import { createLiveGame as createEngine } from '../../../packages/live/index.ts';
@@ -350,12 +350,8 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         extraPass=undefined;
         const direction=passAim??bufferedAim;
         const aim = direction ? (renderer.current?.projectMove(direction) ?? direction) : moveCourt;
-        const neutral=Math.hypot(aim.x,aim.z)<.22;
-        const guided=state.playGuide && state.playGuide.kind!=='Pick';
-        const keep=neutral&&!guided&&state.tick-lastPreview<12&&mates.some(p=>p.id===passTargetPreviewRef.current);
-        const preview = input.targetId ?? (keep?passTargetPreviewRef.current:undefined) ??
-          selectPassTarget(owner, own, aim, half ? 1 : attackSign(side.current), state.players)
-          ?? smartTarget(state,owner);
+        const recent = state.tick - lastPreview < 12 ? passTargetPreviewRef.current : undefined;
+        const preview = passChoice(state, owner, input, aim, atk, recent);
         if(preview!==passTargetPreviewRef.current)lastPreview=state.tick;
         passTargetPreviewRef.current = preview;
         if(input.callCut)input.targetId=preview;
@@ -424,6 +420,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
     let lastSave = 0;
     let measuredFrames = 0;
     let slowFrames = 0;
+    let stalledFrames = 0;
     let qualityAdjusted = false;
     let heldFrame = false;
     const resetFrame=()=>{heldFrame=false};
@@ -444,12 +441,13 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
       if (!pausedRef.current) sampleGamepad.current();
       if (!document.hidden && quality === 'auto' && graphicsQuality === 'high' && !qualityAdjusted) {
         const frameMs = now - last;
-        if (frameMs > 0 && frameMs < 150) {
+        if (frameMs > 0 && !frozen) {
           measuredFrames++;
           if (frameMs > 25) slowFrames++;
+          stalledFrames = frameMs > 55 ? stalledFrames + 1 : 0;
         }
-        if (measuredFrames === 90) {
-          if (slowFrames > 27) renderer.current?.setQuality('low');
+        if (measuredFrames === 90 || stalledFrames >= 8) {
+          if (slowFrames > 27 || stalledFrames >= 8) renderer.current?.setQuality('low');
           qualityAdjusted = true;
         }
       }
@@ -488,6 +486,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
 
         // Update 60/120Hz projected court overlays directly without React re-renders
         const r = renderer.current;
+        const courtWidth = container.clientWidth, courtHeight = container.clientHeight;
         const activePlayer = renderState.players.find(p => p.id === selected.current);
         const curCharge = renderState.charge[selected.current] ?? 0;
         const receiving=renderState.players.find(p=>p.id===passTargetPreviewRef.current && p!==activePlayer);
@@ -513,15 +512,16 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
           el.hidden=true;
           if(!r||!p||pausedRef.current||iconPassRef.current||renderState.phase==='final')return;
           const pt=r.projectPoint(p.position.x,0,p.position.z);
-          if(!pt.visible||pt.x<16||pt.x>container.clientWidth-16||pt.y>container.clientHeight-(container.clientWidth>1140?79:34)||pt.y<0)return;
+          if(!pt.visible||pt.x<16||pt.x>courtWidth-16||pt.y>courtHeight-(courtWidth>1140?79:34)||pt.y<0)return;
           if(i===1&&activePlayer){
             const own=r.projectPoint(activePlayer.position.x,0,activePlayer.position.z);
             if(Math.abs(pt.x-own.x)<115&&Math.abs(pt.y-own.y)<38)return;
           }
           el.hidden=false;
           el.dataset.role=i===0?'user':receiving?'pass':'opponent';
-          el.textContent=p.profile.name.split(' ').slice(1).join(' ')||p.profile.name;
-          el.style.transform='translate('+Math.min(container.clientWidth-50,Math.max(50,pt.x))+'px,'+(pt.y+15)+'px) translateX(-50%)';
+          const label=p.profile.name.split(' ').slice(1).join(' ')||p.profile.name;
+          if(el.textContent!==label)el.textContent=label;
+          el.style.transform='translate('+Math.min(courtWidth-50,Math.max(50,pt.x))+'px,'+(pt.y+15)+'px) translateX(-50%)';
         });
         const meterEl = meterRef.current;
         const meterFillEl = meterFillRef.current;
@@ -535,7 +535,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
             const ideal = meter?.ideal ?? IDEAL_RELEASE;
             const gw = meter?.greenWindow ?? 0.068;
             meterEl.hidden = false;
-            meterEl.style.transform = 'translate('+(pt.x+(pt.x>container.clientWidth-82?-54:54))+'px,'+pt.y+'px) translate(-50%,-50%) rotate(-90deg)';
+            meterEl.style.transform = 'translate('+(pt.x+(pt.x>courtWidth-82?-54:54))+'px,'+pt.y+'px) translate(-50%,-50%) rotate(-90deg)';
             const pct = Math.min(100, (progress / maxC) * 100);
             meterFillEl.style.width = `${pct.toFixed(1)}%`;
             const idealPct = (ideal / maxC) * 100;
@@ -581,13 +581,13 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
           const pt = actor ? r.projectPoint(actor.position.x, 2.72, actor.position.z) : null;
           playCalloutEl.hidden = false;
           playCalloutEl.dataset.tone = callout.tone;
-          playCalloutEl.textContent = callout.text;
+          if (playCalloutEl.textContent !== callout.text) playCalloutEl.textContent = callout.text;
           if (pt && pt.visible) {
             const margin=playCalloutEl.offsetWidth*.5+8;
-            const x=Math.max(margin,Math.min(container.clientWidth-margin,pt.x));
+            const x=Math.max(margin,Math.min(courtWidth-margin,pt.x));
             playCalloutEl.style.transform='translate('+x+'px,'+Math.max(93,pt.y)+'px) translate(-50%, -100%)';
           } else {
-            playCalloutEl.style.transform = `translate(${(container.clientWidth * 0.5).toFixed(1)}px, ${(container.clientHeight * 0.24).toFixed(1)}px) translate(-50%, -100%)`;
+            playCalloutEl.style.transform = `translate(${(courtWidth * 0.5).toFixed(1)}px, ${(courtHeight * 0.24).toFixed(1)}px) translate(-50%, -100%)`;
           }
         } else if (playCalloutEl) {
           playCalloutEl.hidden = true;

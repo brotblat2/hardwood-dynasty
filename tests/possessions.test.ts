@@ -8,6 +8,7 @@ import type { Court } from '../packages/live/state.ts';
 import { basket, body, dist, find, take, v } from '../packages/live/state.ts';
 import { smartTarget, scramble } from '../packages/live/ball.ts';
 import { readFloor } from '../packages/live/reads.ts';
+import { passChoice } from '../apps/web/src/pass-choice.ts';
 import { createReel } from '../apps/web/src/highlights.ts';
 import { makeGameCamera } from '../packages/rendering/camera.ts';
 import { createInputState, DEFAULT_KEYBOARD_BINDINGS as keys } from '../packages/controls/input.ts';
@@ -51,6 +52,44 @@ test('holding a screen does not slip it until the second tap, which releases the
   assert.equal(s.playGuide?.kind, 'Roll');
   act({ screenMode: 'fade' });
   assert.ok(dist(basket(s), s.playGuide!.to) > 7.24);
+});
+
+test('a quick slip and lob on the same tick lead the screener, overriding the previous wing', () => {
+  const { pg, s, act } = game();
+  act({ callScreen: true });
+  act();
+  const big = s.simulation.pick!.id;
+  const wing = s.players.find((p) => p.side === pg.side && p.id !== pg.id && p.id !== big)!;
+  const c: Control = { move: v(), callScreen: true, pass: true, passType: 'lob' };
+  assert.equal(passChoice(s, pg, { ...c, pass: false }, v(), 1, wing.id), wing.id);
+  c.targetId = passChoice(s, pg, c, v(), 1, wing.id);
+  assert.equal(c.targetId, big);
+  act(c);
+  const f = s.simulation.flight;
+  assert.ok(f?.kind === 'pass');
+  assert.equal(f.to, big);
+  assert.equal(f.style, 'lob');
+  assert.equal(s.simulation.pick?.release, s.tick);
+});
+
+test('aimed passes and icon selections can bypass a roll in progress', () => {
+  const { pg, s, act } = game();
+  act({ callScreen: true });
+  act();
+  act({ callScreen: true });
+  const big = s.simulation.pick!.id;
+  const c: Control = { move: v(), pass: true };
+  const wings = s.players.filter((p) => p.side === pg.side && p.id !== big && p !== pg);
+  pg.position = v(5, 0);
+  find(s, big)!.position = v(9, 2);
+  wings.forEach((p, i) => { p.position = v(5, i === 0 ? -5 : 4); });
+  assert.equal(passChoice(s, pg, c, v(), 1), big);
+  assert.equal(passChoice(s, pg, c, v(0, -1), 1), wings[0].id);
+  c.targetId = wings[1].id;
+  assert.equal(passChoice(s, pg, c, v(0, -1), 1), wings[1].id);
+  act(c);
+  const f = s.simulation.flight;
+  assert.ok(f?.kind === 'pass' && f.to === wings[1].id);
 });
 
 test('burst out of a crossover is timed to the plant, consumes no extra move and expires', () => {

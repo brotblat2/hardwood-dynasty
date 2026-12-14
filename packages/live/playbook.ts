@@ -46,7 +46,7 @@ export function runActions(s: Court, h: P, off: P[], users: Inputs) {
       r.cut = { id: q.id, start: s.tick, called: true, to };
     }
   } else if (pick && !pick.release) {
-    const manual = c?.callScreen && !prev.callScreen && s.tick - pick.born > 5;
+    const manual = c?.callScreen && !prev.callScreen && s.tick > pick.born;
     const used =
       pick.set &&
       s.tick - pick.set > 9 &&
@@ -55,7 +55,10 @@ export function runActions(s: Court, h: P, off: P[], users: Inputs) {
     if (manual || used || (pick.set && s.tick - pick.set >= 53)) {
       pick.release = s.tick;
       pick.set ??= s.tick;
-      if (manual) flash(s, 'Slip', 'blue', pick.id);
+      if (manual) {
+        pick.user = true;
+        flash(s, 'Slip', 'blue', pick.id);
+      }
     }
   }
   if (r.gather || r.clear) return;

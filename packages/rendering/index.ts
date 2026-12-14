@@ -379,8 +379,8 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
   function projectPoint(x: number, y: number, z: number) {
     projectedTemp.set(x, y, z).project(perspective);
     return {
-      x: (projectedTemp.x + 1) * 0.5 * element.clientWidth,
-      y: (1 - projectedTemp.y) * 0.5 * element.clientHeight,
+      x: (projectedTemp.x + 1) * 0.5 * lastWidth,
+      y: (1 - projectedTemp.y) * 0.5 * lastHeight,
       visible: projectedTemp.z >= -1 && projectedTemp.z <= 1,
     };
   }

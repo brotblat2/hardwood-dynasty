@@ -22,9 +22,9 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
   canvas.setAttribute('aria-label', 'Hardwood Dynasty perspective basketball court');
   canvas.setAttribute('role', 'img');
   container.append(canvas);
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: false });
   const backdrop = document.createElement('canvas');
-  const background = backdrop.getContext('2d');
+  const background = backdrop.getContext('2d', { alpha: false });
   const floorTextures = new Map<string, ReturnType<typeof makeCourtTexture>>();
   const camera = new PerspectiveCamera(39, 1, 0.12, 120);
   const vector = new Vector3();
@@ -32,6 +32,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
   const actors = new Map<string, { appearance: ReturnType<typeof appearanceFor>; motion: ReturnType<typeof makeMotion> }>();
   const trailPoints: Vec3[] = [];
   let lastFrame = 0;
+  let viewWidth = 0, viewHeight = 0;
   let lastBallTick = -1;
   let lastTrailTick = -1;
   let ballRoll = 0;
@@ -547,9 +548,14 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
 
   function draw(state: GameState, selectedId?: string, hints?: RenderHints) {
     if (!ctx || !background) return;
-    const ratio = Math.min(window.devicePixelRatio || 1, quality === 'high' ? 1.5 : 1);
-    const w = Math.round(container.clientWidth * ratio);
-    const h = Math.round(container.clientHeight * ratio);
+    viewWidth = container.clientWidth;
+    viewHeight = container.clientHeight;
+    const area = Math.max(1, viewWidth * viewHeight);
+    const budget = quality === 'high' ? 2300000 : 840000;
+    const ratio = Math.min(window.devicePixelRatio || 1, quality === 'high' ? 1.5 : 1,
+      Math.max(0.65, Math.sqrt(budget / area)));
+    const w = Math.round(viewWidth * ratio);
+    const h = Math.round(viewHeight * ratio);
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = backdrop.width = w;
@@ -565,14 +571,17 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const nextKey = [w,h,floorKey,view,quality,camera.fov,...camera.matrixWorld.elements.map((n,i) => n.toFixed(i>=12?2:3))].join(',');
     if (nextKey !== stateKey) {
       paintArena(blacktop, homeTeam);
+      // The lighting stays with the arena, so a stationary camera can reuse both.
+      if (!blacktop) {
+        const tint = background.createRadialGradient(w*.5,h*.55,h*.16,w*.5,h*.55,w*.73);
+        tint.addColorStop(0, '#efc57405');
+        tint.addColorStop(1, '#04122b59');
+        background.fillStyle = tint;
+        background.fillRect(0, 0, w, h);
+      }
       stateKey = nextKey;
     }
     ctx.drawImage(backdrop, 0, 0);
-    if(!blacktop){
-      const tint=ctx.createRadialGradient(w*.5,h*.55,h*.16,w*.5,h*.55,w*.73);
-      tint.addColorStop(0,'#efc57405');tint.addColorStop(1,'#04122b59');
-      ctx.fillStyle=tint;ctx.fillRect(0,0,w,h);
-    }
     picks = [];
     const ball = state.ball.position;
     const ballGround = project(ball.x, 0.02, ball.z);
@@ -655,8 +664,8 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     projectPoint(x, y, z) {
       vector.set(x, y, z).project(camera);
       return {
-        x: (vector.x + 1) * container.clientWidth / 2,
-        y: (1 - vector.y) * container.clientHeight / 2,
+        x: (vector.x + 1) * viewWidth / 2,
+        y: (1 - vector.y) * viewHeight / 2,
         visible: vector.z >= -1 && vector.z <= 1,
       };
     },

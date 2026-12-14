@@ -75,7 +75,7 @@ const TOUCH_BUTTONS = [
   { action: 'bouncePass', label: 'Bounce', accessibleLabel: 'Bounce pass' },
   { action: 'lobPass', label: 'Lob', accessibleLabel: 'Lob pass' },
   { action: 'flashyPass', label: 'Flashy', accessibleLabel: 'Flashy pass' },
-  { action: 'dribble', label: 'Dribble', accessibleLabel: 'Dribble move' },
+  { action: 'dribble', label: 'Cross', accessibleLabel: 'Dribble move' },
   { action: 'pass', label: 'Pass', accessibleLabel: 'Pass' },
   { action: 'shoot', label: 'Shoot', accessibleLabel: 'Shoot' },
   { action: 'intenseD', label: 'Clamp', accessibleLabel: 'Intense defense or box out' },
@@ -95,14 +95,14 @@ const STILL = { x: 0, z: 0 };
 type Button = (typeof TOUCH_BUTTONS)[number] | typeof SPRINT_BUTTON;
 export type TouchContext = 'offense' | 'offball' | 'defense' | 'loose' | 'freeThrow';
 const MAIN_ACTIONS: Record<TouchContext, readonly TouchAction[]> = {
-  offense: ['pass', 'shoot'],
+  offense: ['dribble', 'pass', 'shoot'],
   offball: ['pass'],
   defense: ['switchPlayer', 'steal', 'contest'],
   loose: ['switchPlayer', 'contest'],
   freeThrow: ['shoot'],
 };
 const EXTRA_ACTIONS: Record<TouchContext, readonly TouchAction[]> = {
-  offense: ['iconPass', 'screen', 'pumpFake', 'bouncePass', 'lobPass', 'flashyPass', 'dribble', 'intenseD'],
+  offense: ['iconPass', 'screen', 'pumpFake', 'bouncePass', 'lobPass', 'flashyPass', 'intenseD'],
   offball: ['screen'],
   defense: ['intenseD', 'handsUp'],
   loose: ['intenseD'],

@@ -54,41 +54,45 @@ export function makeHoops() {
   };
   drawShotClock(24, false);
 
+  const ends: THREE.Group[] = [];
   for (const sign of [-1, 1]) {
+    const hoop = new THREE.Group();
+    ends.push(hoop);
+    result.add(hoop);
     const rimX = sign * COURT.rimX;
     const h = COURT.rimHeight;
     const boardX = rimX + sign * 0.39;
     const baseX = sign * 15.76;
 
-    box(result, paint, [1.06, 0.16, 1.27], baseX, 0.12, 0);
-    box(result, padding, [0.55, 2.18, 0.68], baseX, 1.18, 0).castShadow = true;
-    box(result, gray, [0.18, 1.34, 0.18], baseX, 2.79, 0);
-    box(result, gray, [Math.abs(baseX - boardX), 0.16, 0.17], (boardX + baseX) / 2, 3.36, 0).castShadow = true;
-    const brace = box(result, gray, [1.81, 0.1, 0.12], baseX - sign * 0.76, 3.13, 0);
+    box(hoop, paint, [1.06, 0.16, 1.27], baseX, 0.12, 0);
+    box(hoop, padding, [0.55, 2.18, 0.68], baseX, 1.18, 0).castShadow = true;
+    box(hoop, gray, [0.18, 1.34, 0.18], baseX, 2.79, 0);
+    box(hoop, gray, [Math.abs(baseX - boardX), 0.16, 0.17], (boardX + baseX) / 2, 3.36, 0).castShadow = true;
+    const brace = box(hoop, gray, [1.81, 0.1, 0.12], baseX - sign * 0.76, 3.13, 0);
     brace.rotation.z = -sign * 0.35;
-    const clock = box(result, paint, [0.16, 0.40, 0.55], boardX + sign * 0.09, h + 1.20, 0);
+    const clock = box(hoop, paint, [0.16, 0.40, 0.55], boardX + sign * 0.09, h + 1.20, 0);
     clock.castShadow = true;
     const clockFace = new THREE.Mesh(clockGeometry, clockMaterial);
     clockFace.position.set(boardX + sign * 0.008, h + 1.20, 0);
     clockFace.rotation.y = sign > 0 ? -Math.PI / 2 : Math.PI / 2;
-    result.add(clockFace);
-    box(result, padding, [0.12, 0.075, 1.9], boardX, h - 0.075, 0);
-    const board = box(result, glass, [0.055, 1.055, 1.82], boardX, h + 0.46, 0);
+    hoop.add(clockFace);
+    box(hoop, padding, [0.12, 0.075, 1.9], boardX, h - 0.075, 0);
+    const board = box(hoop, glass, [0.055, 1.055, 1.82], boardX, h + 0.46, 0);
     board.renderOrder = 1;
 
-    for (const y of [h - 0.047, h + 0.97]) box(result, white, [0.062, 0.028, 1.82], boardX, y, 0);
-    for (const z of [-0.9, 0.9]) box(result, white, [0.062, 1.035, 0.028], boardX, h + 0.46, z);
+    for (const y of [h - 0.047, h + 0.97]) box(hoop, white, [0.062, 0.028, 1.82], boardX, y, 0);
+    for (const z of [-0.9, 0.9]) box(hoop, white, [0.062, 1.035, 0.028], boardX, h + 0.46, z);
     // Backboard buzzer LED perimeter strips
     for (const y of [h - 0.062, h + 0.988]) box(buzzerGroup, buzzerMat, [0.068, 0.018, 1.86], boardX, y, 0);
     for (const z of [-0.916, 0.916]) box(buzzerGroup, buzzerMat, [0.068, 1.06, 0.018], boardX, h + 0.46, z);
-    for (const y of [h + 0.035, h + 0.48]) box(result, white, [0.067, 0.025, 0.58], boardX, y, 0);
-    for (const z of [-0.278, 0.278]) box(result, white, [0.067, 0.457, 0.025], boardX, h + 0.258, z);
-    box(result, rimMaterial, [0.185, 0.037, 0.15], rimX + sign * 0.31, h - 0.017, 0);
+    for (const y of [h + 0.035, h + 0.48]) box(hoop, white, [0.067, 0.025, 0.58], boardX, y, 0);
+    for (const z of [-0.278, 0.278]) box(hoop, white, [0.067, 0.457, 0.025], boardX, h + 0.258, z);
+    box(hoop, rimMaterial, [0.185, 0.037, 0.15], rimX + sign * 0.31, h - 0.017, 0);
 
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.235, 0.021, 8, 28), rimMaterial);
     rim.rotation.x = Math.PI / 2;
     rim.position.set(rimX, h, 0);
-    result.add(rim);
+    hoop.add(rim);
 
     const coords: number[] = [];
     const rows = 5;
@@ -117,9 +121,9 @@ export function makeHoops() {
     nets.push({ side: sign, data, rest, needsReset: false });
     const netMat = new THREE.LineBasicMaterial({ color: 0xf4eddc, transparent: true, opacity: 0.83 });
     netMaterials.push(netMat);
-    result.add(new THREE.LineSegments(net, netMat));
+    hoop.add(new THREE.LineSegments(net, netMat));
   }
-  mergeStaticMeshes(result, true);
+  for(const hoop of ends)mergeStaticMeshes(hoop,true);
   mergeStaticMeshes(buzzerGroup, true);
   result.add(buzzerGroup);
   return {
@@ -128,7 +132,11 @@ export function makeHoops() {
       const color = blacktop ? 0xb9c5c4 : 0xf4eddc;
       for (const mat of netMaterials) mat.color.setHex(color);
     },
-    animate(state: GameState) {
+    animate(state: GameState, camera?:THREE.Vector3) {
+      if(camera)ends.forEach((hoop,i)=>{
+        const near=camera.x*(i?1:-1)>COURT.rimX && Math.abs(camera.z)<8;
+        hoop.visible=!near;
+      });
       const seconds = Math.max(0, Math.ceil(state.shotClock));
       const gameBuzzer = state.config.mode === 'regulation' && state.clock <= 0;
       const shotBuzzer = state.shotClock <= 0;

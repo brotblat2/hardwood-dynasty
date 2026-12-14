@@ -1,3 +1,4 @@
+import { grandstand } from './bowl.ts';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { COURT, TICK_RATE } from '../contracts/index.ts';
 import type { GameEvent, GamePlayer, GameState, Team, Vec3 } from '../contracts/index.ts';
@@ -14,9 +15,6 @@ type Point = { x: number; y: number; depth: number };
 type SourcePoint = { x: number; y: number };
 const courtLength = COURT.length + 3.3;
 const courtWidth = COURT.width + 3.3;
-const skinTones = ['#a66d4d', '#6f4638', '#cb9a76', '#87553d', '#b38164'];
-const spectatorTops = ['#505958', '#6c6551', '#38474c', '#72584c', '#485c58', '#676d66', '#594640'];
-
 export function createCanvasFallback(container: HTMLElement, options: RendererOptions = {}): GameRenderer {
   const canvas = document.createElement('canvas');
   canvas.style.width = canvas.style.height = '100%';
@@ -117,81 +115,31 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     target.restore();
   }
 
-  let spectatorRows: HTMLCanvasElement[] | undefined;
-
-  function crowdRows() {
-    if (spectatorRows) return spectatorRows;
-    const random = seededRandom(1802);
-    spectatorRows = [];
-    for (let row = 0; row < 11; row++) {
-      const strip = document.createElement('canvas');
-      strip.width = 1840;
-      strip.height = 77;
-      const art = strip.getContext('2d')!;
-      const rowLight = art.createLinearGradient(0, 0, 0, strip.height);
-      rowLight.addColorStop(0, '#222b2821');
-      rowLight.addColorStop(0.43, '#2d3934');
-      rowLight.addColorStop(1, '#1c2824');
-      art.fillStyle = rowLight;
-      art.fillRect(0, 30, strip.width, 47);
-      art.fillStyle = '#70827567';
-      art.fillRect(0, 63, strip.width, 1);
-      art.fillStyle = '#121a17';
-      art.fillRect(0, 72, strip.width, 5);
-      for (let i = 0; i < 79; i++) {
-        const x = 12 + i * 23.4 + (random() - 0.5) * 7;
-        if (i % 14 === 0 || i % 14 === 1) {
-          art.fillStyle = '#59645a';
-          art.fillRect(x - 8, 59, 15, 2);
-          continue;
-        }
-        art.fillStyle = '#16221f';
-        art.fillRect(x - 7, 38, 15, 26);
-        if (random() < 0.16) continue;
-        const y = 13 + random() * 11;
-        const broad = 7.1 + random() * 4.2;
-        const tone = skinTones[Math.floor(random() * skinTones.length)];
-        const top = spectatorTops[Math.floor(random() * spectatorTops.length)];
-        art.fillStyle = top;
-        art.beginPath();
-        art.moveTo(x - 4, y + 15);
-        art.quadraticCurveTo(x - broad, y + 16, x - broad - 2.5, y + 27);
-        art.lineTo(x - broad - 1, y + 47);
-        art.lineTo(x + broad + 1, y + 47);
-        art.quadraticCurveTo(x + broad + 3, y + 18, x + 3, y + 15);
-        art.fill();
-        art.fillStyle = '#10171449';
-        art.fillRect(x + 2, y + 22, 2 + broad * 0.28, 25);
-        art.fillStyle = tone;
-        art.fillRect(x - 2.8, y + 11, 5.6, 8);
-        art.beginPath();
-        art.ellipse(x, y + 7, 5.7 + random() * 1.1, 8.1, 0, 0, Math.PI * 2);
-        art.fill();
-        art.fillStyle = '#2d2825';
-        art.beginPath();
-        art.ellipse(x, y + 2, 6 + random() * 0.9, 3.25 + random() * 1.2, 0, Math.PI, Math.PI * 2);
-        art.fill();
-        if (i % 5 === 2) {
-          art.fillStyle = '#d9cdb063';
-          art.fillRect(x - 4, y + 22, 8, 1.5);
+  let stands: HTMLCanvasElement|undefined;
+  function paintStands(target: CanvasRenderingContext2D, homeTeam?:Team){
+    stands??=grandstand(homeTeam);
+    const image=stands;
+    for(const end of [true,false]){
+      const half=end?9.48:16.1;
+      const offset=end?16.1:9.48;
+      for(const side of [-1,1]){
+        const at=(u:number,high:boolean)=>{
+          const along=(u*2-1)*(half+(high?6:0));
+          const depth=side*(offset+(high?6:0)),y=high?9.7:-.09;
+          return end?project(depth,y,side*along):project(-side*along,y,depth);
+        };
+        if((end?camera.position.x:camera.position.z)*side>offset-1)continue;
+        const panels=end?5:8;
+        for(let i=0;i<panels;i++){
+          const u=i/panels,w=(i+1)/panels;
+          const a=at(u,true),b=at(w,true),c=at(u,false),d=at(w,false);
+          const tl={x:u*image.width,y:0},tr={x:w*image.width,y:0};
+          const bl={x:tl.x,y:image.height},br={x:tr.x,y:image.height};
+          paintTriangle(target,image,a,b,c,tl,tr,bl);
+          paintTriangle(target,image,b,d,c,tr,br,bl);
         }
       }
-      spectatorRows.push(strip);
     }
-    return spectatorRows;
-  }
-
-  function paintPanel(target: CanvasRenderingContext2D, image: HTMLCanvasElement, left: number, right: number, low: number, high: number, z: number) {
-    const a = project(left, high, z);
-    const b = project(right, high, z);
-    const c = project(left, low, z);
-    const d = project(right, low, z);
-    const topLeft = { x: 0, y: 0 };
-    const topRight = { x: image.width, y: 0 };
-    const bottomLeft = { x: 0, y: image.height };
-    const bottomRight = { x: image.width, y: image.height };
-    paintTriangle(target, image, a, b, c, topLeft, topRight, bottomLeft);
-    paintTriangle(target, image, b, d, c, topRight, bottomRight, bottomLeft);
   }
 
   function paintArena(blacktop: boolean, homeTeam?: Team) {
@@ -205,6 +153,15 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     target.fillStyle = gradient;
     target.fillRect(0, 0, canvas.width, canvas.height);
     if (blacktop) {
+      for(const end of [-1,1]){
+        for(let z=-32;z<30;z+=2.5){
+          const x=(26+random()*5)*end, rise=2+random()*10;
+          shape(target,random()<.5?'#172333':'#1e2c3a',project(x,0,z),project(x,rise,z),project(x,rise,z+2.5),project(x,0,z+2.5));
+          for(let h=2;h<rise;h+=1.25)if(random()<.5)line(target,'#e6bf7e86',1.8,project(x,h,z+.4),project(x,h,z+1.5));
+        }
+        for(let z=-12;z<=12;z+=.47)line(target,'#b4c6d363',.8,project(end*16.5,0,z),project(end*16.5,3.72,z));
+        for(let y=.3;y<3.8;y+=.3)line(target,'#a3b5c745',.68,project(end*16.5,y,-12),project(end*16.5,y,12));
+      }
       for (let x = -33; x < 27; x += 2.2 + random() * 2.6) {
         const rise = 2 + random() * 7;
         const length = 2 + random() * 3;
@@ -214,48 +171,15 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       for (let x = -17; x <= 17; x += 0.46) line(target, '#8fa29f45', 0.65, project(x, 0, -9.8), project(x, 3.7, -9.8));
       for (let y = 0; y < 3.7; y += 0.3) line(target, '#8fa29f55', 0.65, project(-17, y, -9.8), project(17, y, -9.8));
     } else {
-      const wall = target.createLinearGradient(0, 0, 0, canvas.height * 0.38);
-      wall.addColorStop(0, '#172720');
-      wall.addColorStop(1, '#313a33');
-      target.fillStyle = wall;
-      target.fillRect(0, 0, canvas.width, canvas.height * 0.34);
-      shape(target, '#26352e', project(-29, 0, -18), project(-29, 9.8, -18), project(29, 9.8, -18), project(29, 0, -18));
-      line(target, '#4b5d50', 3.15, project(-29, 5.72, -17.86), project(29, 5.72, -17.86));
-      line(target, '#7d8d715f', 1.3, project(-29, 5.82, -17.84), project(29, 5.82, -17.84));
-      line(target, '#121f1b', 5.25, project(-29, 8.0, -17.55), project(29, 8.0, -17.55));
-      for (const x of [-22, -16.5, -11, -5.5, 0, 5.5, 11, 16.5, 22]) {
-        line(target, '#52635657', 1.6, project(x, 5.78, -17.83), project(x, 10.2, -17.83));
-        line(target, '#456156', 4.1, project(x - 1.52, 7.55, -17.64), project(x + 1.52, 7.55, -17.64));
-        for (const offset of [-1.07, -0.36, 0.36, 1.07]) {
-          line(target, '#eae8cce3', 1.6, project(x + offset - 0.22, 7.55, -17.6), project(x + offset + 0.22, 7.55, -17.6));
-        }
-      }
-      const rows = crowdRows();
-      for (let row = rows.length - 1; row >= 0; row--) {
-        const y = row * 0.43 + (row >= 6 ? 0.3 : 0);
-        const z = -9.56 - row * 0.64 - (row >= 6 ? 0.40 : 0);
-        paintPanel(target, rows[row], -21.0, 21.0, y - 0.24, y + 0.79, z);
-        if (row === 5 || row === 9) line(target, '#778b7f83', 0.94, project(-21, y + 0.4, z + 0.18), project(21, y + 0.4, z + 0.18));
-      }
-      const left = project(-14.9, 0.2, -9.03);
-      const right = project(14.9, 0.2, -9.03);
-      shape(target, '#102923', left, project(-14.9, 0.86, -9.03), project(14.9, 0.86, -9.03), right);
-      line(target, '#233c2e', 4.0, project(-14.9, 0.22, -9.025), project(14.9, 0.22, -9.025));
-      line(target, '#709785', 1.2, project(-14.9, 0.83, -9.025), project(14.9, 0.83, -9.025));
-      target.fillStyle = '#b8c7aa';
-      target.font = `bold ${Math.max(8, canvas.height * 0.013)}px sans-serif`;
-      target.textAlign = 'center';
-      const bannerText = homeTeam ? `${homeTeam.city} ${homeTeam.name}`.toUpperCase() : 'HARDWOOD DYNASTY';
-      for (const x of [-10.5, -3.5, 3.5, 10.5]) {
-        const label = project(x, 0.46, -9.02);
-        if (label.depth >= -1 && label.depth <= 1) target.fillText(bannerText, label.x, label.y);
-      }
+      target.fillStyle='#080f1c';
+      target.fillRect(0,0,canvas.width,canvas.height);
+      paintStands(target,homeTeam);
     }
     const floorKey = blacktop ? 'blacktop' : `team:${homeTeam?.id ?? 'default'}`;
     if (!floorTextures.has(floorKey)) floorTextures.set(floorKey, makeCourtTexture(blacktop, 1, homeTeam));
     const image = floorTextures.get(floorKey)!.image as HTMLCanvasElement;
-    const columns = quality === 'high' ? 11 : 8;
-    const rows = quality === 'high' ? 8 : 6;
+    const columns = quality === 'high' ? 16 : 11;
+    const rows = quality === 'high' ? 10 : 7;
     for (let v = 0; v < rows; v++) {
       for (let u = 0; u < columns; u++) {
         const source = (x: number, y: number) => ({ x: image.width * x / columns, y: image.height * y / rows });
@@ -492,8 +416,10 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       const a = joint(limb.start);
       const b = joint(limb.joint);
       const c = joint(limb.end);
-      tapered(target, skin, a, b, unit * 0.074 * limbBulk, unit * 0.1 * limbBulk, unit * 0.052 * limbBulk);
-      tapered(target, skin, b, c, unit * 0.051 * limbBulk, unit * 0.072 * limbBulk, unit * 0.032 * limbBulk);
+      disc(target,a,unit*.089*limbBulk,unit*.093*limbBulk,skin);
+      disc(target,b,unit*.056*limbBulk,unit*.059*limbBulk,skin);
+      tapered(target, skin, a, b, unit * 0.084 * limbBulk, unit * 0.109 * limbBulk, unit * 0.052 * limbBulk);
+      tapered(target, skin, b, c, unit * 0.055 * limbBulk, unit * 0.087 * limbBulk, unit * 0.032 * limbBulk);
       if (armSleeve === 'both' || (i === 0 && armSleeve === 'left') || (i === 1 && armSleeve === 'right')) {
         const sTop = at(limb.joint.x * 0.6 + limb.start.x * 0.4, limb.joint.y * 0.6 + limb.start.y * 0.4, limb.joint.z * 0.6 + limb.start.z * 0.4);
         const sBot = at(limb.end.x * 0.85 + limb.joint.x * 0.15, limb.end.y * 0.85 + limb.joint.y * 0.15, limb.end.z * 0.85 + limb.joint.z * 0.15);
@@ -514,7 +440,9 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       const knee = joint(limb.joint);
       const ankle = joint(limb.end);
       const hem = at(limb.joint.x * 0.83 + limb.start.x * 0.17, limb.joint.y * 0.83 + limb.start.y * 0.17, limb.joint.z * 0.83 + limb.start.z * 0.17);
-      tapered(target, skin, knee, ankle, unit * 0.057 * limbBulk, unit * 0.105 * limbBulk, unit * 0.034 * limbBulk);
+      tapered(target, skin, hip, knee, unit*.095*limbBulk, unit*.124*limbBulk,unit*.071*limbBulk);
+      disc(target,knee,unit*.071*limbBulk,unit*.08*limbBulk,skin);
+      tapered(target, skin, knee, ankle, unit * 0.071 * limbBulk, unit * 0.108 * limbBulk, unit * 0.044 * limbBulk);
       if (legSleeve === 'both' || (i === 0 && legSleeve === 'left') || (i === 1 && legSleeve === 'right')) {
         const lTop = at(limb.joint.x * 0.85 + limb.start.x * 0.15, limb.joint.y * 0.85 + limb.start.y * 0.15, limb.joint.z * 0.85 + limb.start.z * 0.15);
         const lBot = at(limb.end.x * 0.6 + limb.joint.x * 0.4, limb.end.y * 0.6 + limb.joint.y * 0.4, limb.end.z * 0.6 + limb.joint.z * 0.4);
@@ -536,6 +464,8 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     }
 
     paintArm(order[0]);
+    tapered(target,shorts,upper(0,1.21,0),upper(0,1.004,0),unit*.18,unit*.247,unit*.207);
+    tapered(target,jersey,upper(0,1.59,0),upper(0,1.106,0),unit*.154,unit*.153,unit*.142);
     tapered(target, skin, upper(0, 1.63, 0), upper(0, 1.805, 0), unit * 0.077, unit * 0.082, unit * 0.06);
     const panel = (depth: number) => [upper(-0.136, 1.69, depth * 0.057), upper(-0.234, 1.62, depth * 0.067), upper(-0.198, 1.42, depth * 0.088), upper(-0.175, 1.16, depth * 0.087),
       upper(0.175, 1.16, depth * 0.087), upper(0.198, 1.42, depth * 0.088), upper(0.234, 1.62, depth * 0.067), upper(0.136, 1.69, depth * 0.057)];
@@ -565,7 +495,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       target.fillText(String(player.profile.number), 0, 0);
       if (detail && size > 58 * ratio) {
         target.font = `800 ${Math.max(3.1 * ratio, size * 0.045)}px sans-serif`;
-        target.fillText(palette.wordmark, 0, -size * 0.085);
+        target.fillText(showFront===1?palette.wordmark:player.profile.name.split(' ').at(-1)!.toUpperCase(), 0, -size * 0.086,unit*.34);
       }
       target.restore();
     }
@@ -575,7 +505,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const jaw = headPt(0, 1.833, 0.037);
     const skullColor = lit(target, skin, { ...skull, x: skull.x + unit * 0.10, y: skull.y + unit * 0.06 }, { ...skull, x: skull.x - unit * 0.11, y: skull.y - unit * 0.1 });
     disc(target, jaw, unit * 0.076 * headScale, unit * 0.083 * headScale, skullColor);
-    disc(target, skull, unit * 0.094 * headScale, unit * 0.11 * headScale, skullColor);
+    disc(target, skull, unit * 0.105 * headScale, unit * 0.119 * headScale, skullColor);
     if (detail) {
       const ear = headPt(acrossCamera >= 0 ? 0.086 : -0.086, 1.87, 0.006);
       disc(target, ear, unit * 0.018 * headScale, unit * 0.028 * headScale, colors(skin)[2]);
@@ -629,12 +559,17 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
     const blacktop = state.config.mode === 'blacktop';
     const homeTeam = blacktop ? undefined : state.teams[0];
     const floorKey = blacktop ? 'blacktop' : `team:${homeTeam?.id ?? 'default'}`;
-    const nextKey = [w, h, floorKey, view, quality, ...camera.matrixWorld.elements.map((number) => number.toFixed(3))].join(',');
+    const nextKey = [w,h,floorKey,view,quality,camera.fov,...camera.matrixWorld.elements.map((n,i) => n.toFixed(i>=12?2:3))].join(',');
     if (nextKey !== stateKey) {
       paintArena(blacktop, homeTeam);
       stateKey = nextKey;
     }
     ctx.drawImage(backdrop, 0, 0);
+    if(!blacktop){
+      const tint=ctx.createRadialGradient(w*.5,h*.55,h*.16,w*.5,h*.55,w*.73);
+      tint.addColorStop(0,'#efc57405');tint.addColorStop(1,'#04122b59');
+      ctx.fillStyle=tint;ctx.fillRect(0,0,w,h);
+    }
     picks = [];
     const ball = state.ball.position;
     const ballGround = project(ball.x, 0.02, ball.z);
@@ -673,6 +608,7 @@ export function createCanvasFallback(container: HTMLElement, options: RendererOp
       return { order: project(x, 0, z).depth, paint: () => paintActor(ctx, player, state, selectedId === player.id, ratio, recent.get(player.id), isPassTarget) };
     });
     for (const side of [-1, 1]) {
+      if(camera.position.x*side>COURT.rimX && Math.abs(camera.position.z)<8)continue;
       ordered.push({ order: project(side * COURT.rimX, 0, 0).depth, paint: () => paintHoop(ctx, side, ratio, state) });
     }
     ordered.push({

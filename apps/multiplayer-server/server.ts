@@ -4,15 +4,15 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, wri
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { createEngine } from '../../packages/game-engine/index.ts';
-import { createCoach } from '../../packages/basketball-ai/index.ts';
+import { createLiveGame as createEngine } from '../../packages/live/index.ts';
+
 import { TICK_RATE } from '../../packages/contracts/index.ts';
 import type { ClientMessage, Control, Engine, GameState, ServerMessage, Side } from '../../packages/contracts/index.ts';
 import { roomConfig, control } from './validate.ts';
 
 type Input = Extract<ClientMessage, {type:'input'}>;
 type Seat = { token: string; socket?: WebSocket; pending: Input[]; held?: Input; ack: number; lastInput: number };
-type Room = { code: string; engine: Engine; coach: ReturnType<typeof createCoach>; seats: [Seat, Seat?]; saved: number };
+type Room = { code: string; engine: Engine; seats: [Seat, Seat?]; saved: number };
 type Persisted = { v: 1; state: GameState; tokens: string[] };
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const seat = (token = randomBytes(24).toString('hex')): Seat => ({ token, pending: [], ack: 0, lastInput: 0 });
@@ -49,7 +49,7 @@ export function createRoomServer(options: { dir?: string; origins?: string[]; ma
     try { data = JSON.parse(readFileSync(filename(code),'utf8')); } catch { return undefined; }
     if (data.v !== 1 || !data.tokens[0]) return undefined;
     const r: Room = { code, engine: createEngine(data.state.teams, data.state.config, data.state),
-      coach: createCoach(), seats: [seat(data.tokens[0]), data.tokens[1] ? seat(data.tokens[1]) : undefined], saved: Date.now() };
+      seats: [seat(data.tokens[0]), data.tokens[1] ? seat(data.tokens[1]) : undefined], saved: Date.now() };
     return r;
   }
   function snapshots(r: Room) {
@@ -103,7 +103,7 @@ export function createRoomServer(options: { dir?: string; origins?: string[]; ma
         if (!roomConfig(msg.config)) { reject('Invalid team roster or game settings.'); return; }
         let code: string;
         do { code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (lookup(code));
-        found = { code, engine: createEngine(msg.config.teams, msg.config.game), coach: createCoach(), seats: [seat()], saved: 0 };
+        found = { code, engine: createEngine(msg.config.teams, msg.config.game), seats: [seat()], saved: 0 };
       } else if (msg.type === 'join' || msg.type === 'resume') {
         found = lookup(msg.code);
         if (!found) { reject('Room not found. Check the six-character code.'); return; }
@@ -150,23 +150,16 @@ export function createRoomServer(options: { dir?: string; origins?: string[]; ma
       lag -= 1000 / TICK_RATE;
       for (const r of rooms.values()) {
         if (!ready(r) || r.engine.state.phase === 'final') continue;
-        const users = new Set<string>();
         const humanControls: Record<string, Control> = {};
         for (const s of r.seats) if (s) {
           const next = s.pending.shift();
           if (next) { s.held = next; s.ack = next.seq; }
           if (Date.now() - s.lastInput > 500) s.held = undefined;
           if (s.held) {
-            users.add(s.held.playerId);
             humanControls[s.held.playerId] = s.held.control;
           }
         }
-        const controls = r.coach.controls(r.engine.state, users, humanControls);
-        for (const side of sides) {
-          const held = r.seats[side]?.held;
-          if (held) controls[held.playerId] = held.control;
-        }
-        const state = r.engine.step(controls);
+        const state = r.engine.step(humanControls);
         if (state.tick % 3 === 0 || state.phase === 'final') snapshots(r);
         if (Date.now() - r.saved >= 5000 || state.phase === 'final') persist(r);
       }

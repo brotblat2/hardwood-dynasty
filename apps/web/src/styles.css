@@ -322,3 +322,6 @@ tbody tr:last-child td { border-bottom: 0; }
 @media (max-width: 640px) {
   .myplayer-studio { grid-template-columns: 1fr; }
 }
+
+.matchup[data-practice] {grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:20px}
+.matchup[data-practice] p {color:#e1dcd6;line-height:1.5;font-size:15px}

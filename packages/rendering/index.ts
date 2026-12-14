@@ -285,7 +285,7 @@ export function createRenderer(container: HTMLElement, options: RendererOptions 
 
     placeCamera(state, cameraMode, selectedId, dt);
     const events = motionEvents(state);
-    hoops.animate(state);
+    hoops.animate(state,perspective.position);
     const activeIds = new Set<string>();
     samples.clear();
     for (const player of state.players) {

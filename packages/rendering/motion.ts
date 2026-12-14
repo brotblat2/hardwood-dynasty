@@ -46,6 +46,9 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
   let postUp = 0;
   let speed = 0;
   let wasContesting = false;
+  let forwardLoad=0,sideLoad=0;
+  let lastX=0,lastZ=0;
+  let brake=0;
 
   return function animate(player: GamePlayer, tick: number, held: Vec3 | undefined, charge: number, event: GameEvent | undefined) {
     const reset = tick < lastTick || lastTick < 0;
@@ -83,7 +86,19 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
     const movement = clamp(speed / 6.2, 0, 1);
     const lateral = speed > 0.1 ? clamp((Math.sin(smoothFacing) * player.velocity.x - Math.cos(smoothFacing) * player.velocity.z) / speed, -1, 1) : 0;
     const direction = speed > 0.1 && Math.cos(smoothFacing) * player.velocity.x + Math.sin(smoothFacing) * player.velocity.z < -0.2 ? -1 : 1;
-    stride += dt * Math.PI * (1.25 + speed * 0.69);
+    // Use acceleration in body space to load the plant leg on stops and
+    // lean into the first stride on a drive. Ignore jumps in replay time.
+    if(dt>0){
+      const ax=reset?0:(player.velocity.x-lastX)/dt;
+      const az=reset?0:(player.velocity.z-lastZ)/dt;
+      lastX=player.velocity.x;lastZ=player.velocity.z;
+      const localForward=ax*Math.cos(smoothFacing)+az*Math.sin(smoothFacing);
+      const localSide=ax*Math.sin(smoothFacing)-az*Math.cos(smoothFacing);
+      forwardLoad=lerp(forwardLoad,clamp(localForward/31,-1,1),soft);
+      sideLoad=lerp(sideLoad,clamp(localSide/31,-1,1),soft);
+      brake=lerp(brake,clamp(-localForward*direction/32,0,1),fast);
+    }
+    stride += dt * Math.PI * (1.58 + speed * 0.54);
     screen = lerp(screen, Number(player.pose === 'screen'), fast);
     contest = lerp(contest, Number(contesting), fast);
     gather = lerp(gather, charge > 0 ? 0.48 + clamp(charge / 0.68, 0, 1) * 0.48 : 0, fast);
@@ -172,26 +187,27 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
     const gPhase = action?.gatherPhase ?? (charge > 0 ? clamp(charge / 0.62, 0, 1) : 0);
     const euroWeave = euroShot ? Math.sin(gPhase * Math.PI * 2) * 0.24 : 0;
     const gatherDip = charge > 0 ? clamp(1 - Math.max(0, charge - 0.22) / 0.16, 0, 1) : 0;
-    const crouch = movement * 0.09 + screen * 0.12 + gather * (1 - shot) * gatherDip * 0.14 +
+    const crouch = .036 + brake*.103 + Math.abs(sideLoad)*.045 + movement * 0.105 + screen * 0.12 + gather * (1 - shot) * gatherDip * 0.14 +
       slide * 0.10 + intenseD * 0.15 + boxOut * 0.18 + bodyUp * 0.12 + postUp * 0.16 + pumpFake * 0.14 +
       tripleThreat * 0.13 + deadDribble * 0.07 + stumble * 0.18 + moveCrouch + Math.abs(dribbleGroove) * 0.03 * dribble;
     pose.rise = jump + moveRise + (0.008 + (1 - Math.cos(stride * 2)) * 0.023) * run;
     pose.crouch = crouch;
-    pose.tilt = run * 0.15 + screen * 0.12 + boxOut * 0.14 + gather * 0.08 + stealSwipe * 0.28 +
+    pose.tilt = .045 + forwardLoad*.148 + run * 0.17 + screen * 0.12 + boxOut * 0.14 + gather * 0.08 + stealSwipe * 0.28 +
       bodyUp * 0.18 + intenseD * 0.10 + postUp * 0.22 + flyBy * 0.42 + (dunk ? activeShot * 0.24 : 0) -
       (fadeOrStepBack ? activeShot * 0.36 : 0) + moveTilt + stumble * Math.cos(tick * 0.42) * 0.18;
-    pose.roll = -lateral * run * 0.11 + Math.sin(stride) * run * 0.035 + moveRoll + euroWeave + dribbleGroove * 0.045 * dribble + stumble * Math.sin(tick * 0.55) * 0.34;
+    pose.roll = -sideLoad*.13 - lateral * run * 0.11 + Math.sin(stride) * run * 0.035 + moveRoll + euroWeave + dribbleGroove * 0.045 * dribble + stumble * Math.sin(tick * 0.55) * 0.34;
     pose.twist = Math.sin(stride) * 0.1 * run + stealSwipe * 0.35 + (activePassStyle === 'flashy' ? passing * 0.62 : 0) +
       (hookShot ? activeShot * 0.52 : reverseShot ? activeShot * 0.42 : highFinish ? shot * 0.19 : 0) + moveTwist + bodyUp * 0.14 + postUp * 0.26;
 
     for (let i = 0; i < 2; i++) {
       const sign = i === 0 ? -1 : 1;
       const step = stride + i * Math.PI;
-      const swing = Math.sin(step) * run * 0.46;
+      const phase=Math.sin(step);
+      const swing = Math.tanh(phase*1.31)*run*.59;
       // Load the outside foot as the ball drops, then push into the new lane.
       const plant = dm === 'crossover' && sign === -mDir ? moveArc : 0;
-      const lift = Math.max(0, Math.cos(step)) ** 1.5 * run * 0.26 * (1 - plant);
-      const spacing = thickness * 0.143 + screen * 0.16 + slide * 0.14 + intenseD * 0.16 + boxOut * 0.20 +
+      const lift = Math.max(0, Math.cos(step)) ** 1.6 * run * 0.31 * (1 - plant);
+      const spacing = thickness * 0.148 + Math.max(0,-sign*sideLoad)*.094 + brake*.083 + screen * 0.16 + slide * 0.14 + intenseD * 0.16 + boxOut * 0.20 +
         plant * 0.12 + bodyUp * 0.12 + postUp * 0.17 + deadDribble * 0.08 + stumble * 0.18 + (dm === 'betweenLegs' ? moveArc * 0.15 : 0);
       const scissor = dm === 'betweenLegs' ? (sign === mDir ? 1 : -1) * moveArc * 0.36
         : dm === 'jab' && sign === mDir ? moveArc * 0.34
@@ -346,6 +362,17 @@ export function makeMotion(stature: number, thickness: number, hash: number, arm
         arm.end.x = shoulder + (arm.end.x - shoulder) * armScale;
         arm.end.y = arm.start.y + (arm.end.y - arm.start.y) * armScale;
         arm.end.z = arm.start.z + (arm.end.z - arm.start.z) * armScale;
+      }
+      if(held && charge>0){
+        // Keep both wrists on the actual ball through the lift. The guide
+        // hand peels away as a one-handed finish reaches the top.
+        const dx=held.x-player.position.x, dz=held.z-player.position.z;
+        const lateral=(Math.sin(pose.facing)*dx-Math.cos(pose.facing)*dz)/scale;
+        const depth=(Math.cos(pose.facing)*dx+Math.sin(pose.facing)*dz)/scale;
+        const targetHeight=held.y/scale-pose.rise;
+        const amount=highFinish&&sign!==action?.ballHand ? 1-MathUtils.smoothstep(gPhase,.48,.89) : 1;
+        blend(arm.end,lateral+sign*.086,targetHeight-.074,depth-.05,amount);
+        blend(arm.joint,sign*.255+lateral*.37,targetHeight-.326,depth*.78,amount*.66);
       }
       arm.pitch = -shot * 0.84 - passing * 0.86;
     }

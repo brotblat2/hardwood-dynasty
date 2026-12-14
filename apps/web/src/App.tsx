@@ -6,7 +6,7 @@ import { demoTeams, bobovTeam, parseRosterCsv, validateRoster } from '../../../p
 import type { RosterPack } from '../../../packages/roster-data/index.ts';
 import { DEFAULT_KEYBOARD_BINDINGS, mergeBindings } from '../../../packages/controls/index.tsx';
 import type { KeyboardBindings } from '../../../packages/controls/index.tsx';
-import { createEngine } from '../../../packages/game-engine/index.ts';
+import { createLiveGame as createEngine } from '../../../packages/live/index.ts';
 import type { MatchSetup, Camera } from './Match.tsx';
 import { CareerHub, FranchiseHub } from './Management.tsx';
 
@@ -185,6 +185,7 @@ function Setup({ mode, teams, settings, onStart }: { mode: 'play' | 'blacktop' |
   const [stays, setStays] = useState(false);
   const [scoring, setScoring] = useState(1);
   const [difficulty, setDifficulty] = useState(settings.difficulty);
+  const [trainer,setTrainer]=useState('');
   const [homeKit, setHomeKit] = useState<JerseyKit>('home');
   const [awayKit, setAwayKit] = useState<JerseyKit>('away');
   const home = teams.find(team => team.id === homeId) ?? teams[0];
@@ -201,14 +202,15 @@ function Setup({ mode, teams, settings, onStart }: { mode: 'play' | 'blacktop' |
     <PageHeading title={titleFor(mode)} subtitle={mode === 'play' ? 'Choose your matchup and quarter length.' : mode === 'blacktop' ? 'Set the lineup, court, and scoring rules.' : 'Get shots up and find your release timing.'} />
     <form className="panel setup-panel" onSubmit={event => {
       event.preventDefault();
-      onStart({ teams: [home, away], config: {
+      const trainingTeam=mode==='practice'&&trainer?{...home,roster:[...home.roster].sort((a,b)=>Number(b.id===trainer)-Number(a.id===trainer))}:home;
+      onStart({ teams: [trainingTeam, away], config: {
         mode: mode === 'play' ? 'regulation' : mode, difficulty, periodSeconds: period, periods, kits: [homeKit, awayKit],
         ...(mode === 'blacktop' ? { targetScore: target, playersPerTeam: players, halfCourt: half, makeItTakeIt: stays, scoring: { inside: scoring, outside: scoring + 1 } } : {}),
       } });
     }}>
-      <div className="matchup">
+      <div className="matchup" data-practice={mode==='practice'||undefined}>
         <div className="team-choice" style={{ '--team': home.color } as React.CSSProperties}><TeamChip team={home} /><h2>{home.name}</h2>
-          <Field label="Your team"><select value={home.id} onChange={event => setHome(event.target.value)}>{teams.map(team => <option key={team.id} value={team.id} disabled={team.id === away.id}>{teamLabel(team)}</option>)}</select></Field>
+          <Field label="Your team"><select value={home.id} onChange={event => {setHome(event.target.value);setTrainer('')}}>{teams.map(team => <option key={team.id} value={team.id} disabled={mode!=='practice'&&team.id === away.id}>{teamLabel(team)}</option>)}</select></Field>
           <Field label="Jersey kit">
             <div className="kit-row">
               <select value={homeKit} onChange={event => setHomeKit(event.target.value as JerseyKit)}>
@@ -220,7 +222,11 @@ function Setup({ mode, teams, settings, onStart }: { mode: 'play' | 'blacktop' |
             </div>
           </Field>
         </div>
-        <span className="versus">VS</span>
+        {mode==='practice'?<div className="team-choice">
+          <h2>Open gym</h2>
+          <Field label="Shooter"><select value={trainer||home.roster[0].id} onChange={e=>setTrainer(e.target.value)}>{home.roster.map(p=><option key={p.id} value={p.id}>{p.name} · {p.ratings.shooting} shooting</option>)}</select></Field>
+          <p>Hold Shoot and release in the green. The ball comes back after every attempt. Pause to review your shot chart or replay a release.</p>
+        </div>:<><span className="versus">VS</span>
         <div className="team-choice away" style={{ '--team': away.color } as React.CSSProperties}><TeamChip team={away} /><h2>{away.name}</h2>
           <Field label="Opponent"><select value={away.id} onChange={event => setAway(event.target.value)}>{teams.map(team => <option key={team.id} value={team.id} disabled={team.id === home.id}>{teamLabel(team)}</option>)}</select></Field>
           <Field label="Jersey kit">
@@ -234,9 +240,11 @@ function Setup({ mode, teams, settings, onStart }: { mode: 'play' | 'blacktop' |
             </div>
           </Field>
         </div>
+        </>}
       </div>
       <div className="settings-row">
-        <Field label="Difficulty"><select value={difficulty} onChange={event => setDifficulty(event.target.value as Difficulty)}>{difficulties.map(value => <option key={value}>{value}</option>)}</select></Field>
+        {mode!=='practice'&& <Field label="Difficulty"><select value={difficulty} onChange={event => setDifficulty(event.target.value as Difficulty)}>{difficulties.map(value => <option key={value}>{value}</option>)}</select></Field>
+        }
         {mode === 'play' && <><Field label="Period length"><select value={period} onChange={event => setPeriod(Number(event.target.value))}><option value={30}>30 seconds</option><option value={60}>1 minute</option><option value={120}>2 minutes</option><option value={300}>5 minutes</option><option value={720}>12 minutes</option></select></Field>
           <Field label="Periods"><select value={periods} onChange={event => setPeriods(Number(event.target.value))}><option value={2}>2 periods</option><option value={4}>4 quarters</option></select></Field></>}
         {mode === 'blacktop' && <>

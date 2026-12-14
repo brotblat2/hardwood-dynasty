@@ -1,12 +1,15 @@
+import { smartTarget } from '../../../packages/live/ball.ts';
+import { Replay, record } from './Replay.tsx';
+import './match.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Control, DefenseScheme, GameConfig, GameState, OffensePlay, RoomInfo, ScreenMode, Side, Team } from '../../../packages/contracts/index.ts';
 import { TICK_RATE, COURT, attackSign } from '../../../packages/contracts/index.ts';
 import {
-  createEngine, IDEAL_RELEASE, selectPassTarget, captureFrame, interpolateState,
+  IDEAL_RELEASE, selectPassTarget, captureFrame, interpolateState,
 } from '../../../packages/game-engine/index.ts';
 import type { PrevFrame } from '../../../packages/game-engine/index.ts';
-import { createCoach } from '../../../packages/basketball-ai/index.ts';
+import { createLiveGame as createEngine } from '../../../packages/live/index.ts';
 import { createRenderer } from '../../../packages/rendering/index.ts';
 import {
   TouchControls, useControls, deriveShotType, formatKeyboardHints, GAMEPAD_HINTS,
@@ -70,6 +73,11 @@ const initialSelection = (state: GameState, side: Side, locked?: string) =>
   state.players.find(player => player.id === locked)?.id ?? state.players.find(player => player.side === side)?.id ?? '';
 
 export function Match({ setup, camera, quality, bindings, mute, onExit, onResult, onSnapshot }: MatchProps) {
+  const film = useRef<GameState[]>([]);
+  const [replay, setReplay] = useState(false);
+  const watching = useRef(false);
+  watching.current = replay;
+  const nameTags = useRef<(HTMLDivElement | null)[]>([]);
   const stage = useRef<HTMLDivElement>(null);
   const engine = useRef<ReturnType<typeof createEngine> | null>(null);
   const renderer = useRef<ReturnType<typeof createRenderer> | null>(null);
@@ -92,12 +100,12 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
   const [showStats, setShowStats] = useState(false);
   const [copied, setCopied] = useState(false);
   const [cameraMode, setCameraMode] = useState(camera);
-  const [offensePlay, setOffensePlay] = useState<OffensePlay>('motion');
-  const [defenseScheme, setDefenseScheme] = useState<DefenseScheme>('man');
-  const [screenMode, setScreenMode] = useState<ScreenMode>('roll');
-  const offensePlayRef = useRef<OffensePlay>('motion');
-  const defenseSchemeRef = useRef<DefenseScheme>('man');
-  const screenModeRef = useRef<ScreenMode>('roll');
+  const [offensePlay, setOffensePlay] = useState<OffensePlay>(setup.initial?.offensePlay?.[side.current]??'motion');
+  const [defenseScheme, setDefenseScheme] = useState<DefenseScheme>(setup.initial?.defenseScheme?.[side.current]??'man');
+  const [screenMode, setScreenMode] = useState<ScreenMode>(setup.initial?.screenMode?.[side.current]??'roll');
+  const offensePlayRef = useRef<OffensePlay>(offensePlay);
+  const defenseSchemeRef = useRef<DefenseScheme>(defenseScheme);
+  const screenModeRef = useRef<ScreenMode>(screenMode);
   const pendingPlayRef = useRef<{ offensePlay?: OffensePlay; defenseScheme?: DefenseScheme; screenMode?: ScreenMode }>({});
   const iconPassRef = useRef(false);
   const iconPassActiveRef = useRef(false);
@@ -157,7 +165,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
       window.addEventListener('keydown', audio.start, { passive: true });
       window.addEventListener('pointerdown', audio.start, { passive: true });
     }
-    const coach = createCoach();
+
     if (setup.online) {
       const online = setup.online;
       const roomClient = createRoomClient(online.url, {
@@ -190,7 +198,8 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         setIconPassActive(next);
       }
     };
-    let assistedShot: string | undefined;
+
+    let catchRequest = -1;
     const readFor = (state: GameState): { id: string; input: Control } => {
       const {
         switchPlayer, passAim, iconPassToggle, iconSlot, padSlot, callPlay, toggleScreenMode, proStick, rightStick, touchShotReleased, keyboardShotReleased, ...input
@@ -213,9 +222,16 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         }
         lastPossessionRef.current = state.possession;
       }
+      // A shot pressed during the last part of a pass belongs to the
+      // receiver. Buffer the edge so a quick catch-and-shoot is possible.
+      if(state.ball.kind==='pass'&&state.possession===side.current&&!setup.playerLock&&input.shoot)catchRequest=state.tick;
+      if(owner&&!setup.playerLock&&catchRequest>=0&&state.tick-catchRequest<14){
+        input.shoot=true;catchRequest=-1;
+      }
+      if(state.possession!==side.current||state.phase!=='live')catchRequest=-1;
       const looseOrShot = state.ball.ownerId === null;
       const defending = !looseOrShot && state.possession !== side.current && owner?.id !== selected.current;
-      const contextSwitch = (defending || looseOrShot) && input.pass && (!input.passType || input.passType === 'chest');
+      const contextSwitch = (defending || (looseOrShot && state.ball.kind!=='pass')) && input.pass && (!input.passType || input.passType === 'chest');
       if (!own.some(player => player.id === selected.current)) selected.current = initialSelection(state, side.current, setup.playerLock);
       if (!setup.playerLock) {
         if (switchPlayer || contextSwitch) {
@@ -228,7 +244,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
             selected.current = nextId;
           }
         }
-        if (owner && autoFollow.current) selected.current = owner.id;
+        if (owner && (autoFollow.current || state.freeThrow)) selected.current = owner.id;
         if (!owner) autoFollow.current = true;
       }
 
@@ -264,9 +280,6 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         delete pendingPlayRef.current.screenMode;
       }
 
-      if (assistedShot && (assistedShot !== owner?.id || selected.current !== owner.id || input.pass || input.pumpFake)) {
-        assistedShot = undefined;
-      }
       if (owner?.id === selected.current) {
         input.handsUp = false;
         if (iconPassToggle) syncIconPass(!iconPassRef.current);
@@ -296,24 +309,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
           input.postUp = true;
           input.intenseD = false;
         }
-        const curCharge = state.charge[owner.id] ?? 0;
-        // A tap completes a short gather. A longer hold keeps manual release timing.
-        if ((touchShotReleased || keyboardShotReleased) && curCharge > 0 && curCharge <= 0.2 && !input.pass && !input.pumpFake) {
-          assistedShot = owner.id;
-        }
-        if (assistedShot === owner.id) {
-          const meter = state.shotMeter?.playerId === owner.id ? state.shotMeter : undefined;
-          const releaseAt = (meter?.ideal ?? IDEAL_RELEASE) - 0.08;
-          if (curCharge > 0 && curCharge < releaseAt) input.shoot = true;
-          else assistedShot = undefined;
-        }
         const atk = half ? 1 : attackSign(side.current);
-        const distToRim = Math.hypot(atk * COURT.rimX - owner.position.x, -owner.position.z);
-        const ownerSpeed = Math.hypot(owner.velocity.x, owner.velocity.z);
-        const drivingRim = distToRim < 3.4 && ownerSpeed > 1.8;
-        if (!input.shoot && !input.pass && curCharge > 0 && curCharge <= 0.12 && !state.freeThrow && !drivingRim) {
-          input.pumpFake = true;
-        }
         if (input.shoot) {
           const rim = { x: atk * COURT.rimX, z: 0 };
           if (input.postUp) {
@@ -325,7 +321,8 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
           }
         }
         const aim = passAim ? (renderer.current?.projectMove(passAim) ?? passAim) : moveCourt;
-        const preview = input.targetId ?? selectPassTarget(owner, own, aim, half ? 1 : attackSign(side.current), state.players);
+        const preview = input.targetId ?? selectPassTarget(owner, own, aim, half ? 1 : attackSign(side.current), state.players)
+          ?? smartTarget(state,owner);
         passTargetPreviewRef.current = preview;
         if (input.pass) {
           input.targetId ??= preview;
@@ -393,10 +390,20 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
     let measuredFrames = 0;
     let slowFrames = 0;
     let qualityAdjusted = false;
+    let heldFrame = false;
+    const resetFrame=()=>{heldFrame=false};
+    window.addEventListener('resize',resetFrame);
     let residual = 0;
     const tickMs = 1000 / TICK_RATE;
     const loop = (now: number) => {
-      if (pausedRef.current || document.hidden) assistedShot = undefined;
+      if(watching.current)heldFrame=false;
+      if (watching.current || document.hidden) {
+        last=now; frame=requestAnimationFrame(loop);return;
+      }
+
+      const frozen=pausedRef.current || latest.current?.phase==='final';
+      if(frozen&&heldFrame){last=now;frame=requestAnimationFrame(loop);return}
+      heldFrame=frozen;
       if (!pausedRef.current) sampleGamepad.current();
       if (!document.hidden && quality === 'auto' && graphicsQuality === 'high' && !qualityAdjusted) {
         const frameMs = now - last;
@@ -416,9 +423,10 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         while (residual >= tickMs) {
           prevFrameRef.current = captureFrame(local.state);
           const { id, input } = readFor(local.state);
-          const ai = coach.controls(local.state, new Set([id]), { [id]: input });
-          state = local.step({ ...ai, [id]: input });
+          state = local.step({ [id]: input });
+          record(film.current,state);
           residual -= tickMs;
+          if (state.phase === 'final') break;
         }
         latest.current = state;
         if (state && snapshot.current && now - lastSave > 1800) {
@@ -444,18 +452,36 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         const r = renderer.current;
         const activePlayer = renderState.players.find(p => p.id === selected.current);
         const curCharge = renderState.charge[selected.current] ?? 0;
+        const receiving=renderState.players.find(p=>p.id===passTargetPreviewRef.current && p!==activePlayer);
+        const opposing=renderState.players.find(p=>p.id===renderState.ball.ownerId&&p.side!==side.current);
+        const tags=[activePlayer,receiving??opposing];
+        tags.forEach((p,i)=>{
+          const el=nameTags.current[i];if(!el)return;
+          el.hidden=true;
+          if(!r||!p||pausedRef.current||iconPassRef.current||renderState.phase==='final')return;
+          const pt=r.projectPoint(p.position.x,0,p.position.z);
+          if(!pt.visible||pt.x<16||pt.x>container.clientWidth-16||pt.y>container.clientHeight-(container.clientWidth>1140?79:34)||pt.y<0)return;
+          if(i===1&&activePlayer){
+            const own=r.projectPoint(activePlayer.position.x,0,activePlayer.position.z);
+            if(Math.abs(pt.x-own.x)<115&&Math.abs(pt.y-own.y)<38)return;
+          }
+          el.hidden=false;
+          el.dataset.role=i===0?'user':receiving?'pass':'opponent';
+          el.textContent=p.profile.name.split(' ').slice(1).join(' ')||p.profile.name;
+          el.style.transform='translate('+Math.min(container.clientWidth-50,Math.max(50,pt.x))+'px,'+(pt.y+15)+'px) translateX(-50%)';
+        });
         const meterEl = meterRef.current;
         const meterFillEl = meterFillRef.current;
         const meter = renderState.shotMeter?.playerId === selected.current ? renderState.shotMeter : undefined;
         const progress = meter?.progress ?? curCharge;
         if (meterEl && meterFillEl && r && activePlayer && progress > 0 && !pausedRef.current) {
-          const pt = r.projectPoint(activePlayer.position.x, 2.25, activePlayer.position.z);
+          const pt = r.projectPoint(activePlayer.position.x, 1.02, activePlayer.position.z);
           if (pt.visible) {
             const maxC = meter?.maxCharge ?? 1.2;
             const ideal = meter?.ideal ?? IDEAL_RELEASE;
             const gw = meter?.greenWindow ?? 0.068;
             meterEl.hidden = false;
-            meterEl.style.transform = `translate(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px) translate(-50%, -100%)`;
+            meterEl.style.transform = 'translate('+(pt.x+(pt.x>container.clientWidth-82?-54:54))+'px,'+pt.y+'px) translate(-50%,-50%) rotate(-90deg)';
             const pct = Math.min(100, (progress / maxC) * 100);
             meterFillEl.style.width = `${pct.toFixed(1)}%`;
             const idealPct = (ideal / maxC) * 100;
@@ -477,23 +503,13 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
 
         const fb = renderState.shotFeedback;
         const calloutEl = calloutRef.current;
-        if (calloutEl && r && fb && renderState.tick - fb.tick < 96 && !pausedRef.current) {
-          const shooter = renderState.players.find(p => p.id === fb.playerId);
-          if (shooter) {
-            const pt = r.projectPoint(shooter.position.x, 2.48, shooter.position.z);
-            if (pt.visible) {
-              calloutEl.hidden = false;
-              calloutEl.style.transform = `translate(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px) translate(-50%, -100%)`;
-              calloutEl.dataset.tone = fb.green ? 'green' : fb.timing.includes('Slightly') || fb.timing === 'Excellent' ? 'good' : 'miss';
-              calloutEl.textContent = `${fb.green ? 'GREEN' : fb.timing.toUpperCase()} · ${fb.contest.toUpperCase()}${fb.bank ? ' · BANK' : ''}`;
-            } else {
-              calloutEl.hidden = true;
-            }
-          } else {
-            calloutEl.hidden = true;
+        if(calloutEl){
+          calloutEl.hidden=true;
+          if(fb && renderState.tick-fb.tick<118 && !pausedRef.current && renderState.players.some(p=>p.id===fb.playerId && p.side===side.current)){
+            calloutEl.hidden=false;
+            calloutEl.dataset.tone=fb.green?'green':fb.timing.startsWith('Slightly')?'good':'miss';
+            calloutEl.textContent=[fb.style,fb.green?'Perfect':fb.timing,fb.contest+(fb.contestPct?' '+fb.contestPct+'%':'')].join('   /   ').toUpperCase();
           }
-        } else if (calloutEl) {
-          calloutEl.hidden = true;
         }
 
         const playCalloutEl = playCalloutRef.current;
@@ -550,6 +566,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
     };
     frame = requestAnimationFrame(loop);
     return () => {
+      window.removeEventListener('resize',resetFrame);
       cancelAnimationFrame(frame);
       if (audio) {
         window.removeEventListener('keydown', audio.start);
@@ -567,7 +584,9 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
   useEffect(() => {
     if (setup.online) return;
     const handle = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && hud?.phase !== 'final') setPaused(value => !value);
+      if (event.key !== 'Escape') return;
+      if (watching.current) setReplay(false);
+      else if (hud?.phase !== 'final') { setPaused(value=>!value); setShowStats(false); }
     };
     window.addEventListener('keydown', handle);
     return () => window.removeEventListener('keydown', handle);
@@ -575,6 +594,10 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
   const localPlayer = hud?.players.find(player => player.id === selection);
   const bench = hud?.teams[side.current].roster.filter(player => !hud.players.some(active => active.id === player.id)) ?? [];
   const event = hud?.events.at(-1);
+  const practice = hud?.config.mode==='practice';
+  const park = hud?.config.mode==='blacktop';
+  const replayButton = !setup.online && film.current.length>1 && <button className="button" onClick={()=>setReplay(true)}>Instant replay</button>;
+  const practiceStats=practice && hud ? summarizeGame(hud).players.find(p=>p.id===selection) : undefined;
   const finish = hud?.phase === 'final';
   const touchContext: TouchContext = hud?.freeThrow
     ? 'freeThrow'
@@ -626,7 +649,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
     return <span className={'team-fouls' + (count >= 5 ? ' bonus' : '')}>{count >= 5 ? 'BONUS' : `F:${count}`}</span>;
   };
 
-  const tactics = hud && !paused && !finish && !error ? <>
+  const tactics = hud && !practice && !paused && !finish && !error ? <>
     {hud.possession === side.current && (
       <button type="button" className="screen-mode-pill" onClick={toggleScreenMode} title={`Tap or press ${formatKeys(keys.toggleScreenMode)} to change the screen`}>
         <span>PICK</span>
@@ -638,7 +661,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
       <strong>{hud.possession === side.current ? PLAY_LABELS[offensePlay] : SCHEME_LABELS[defenseScheme]}</strong>
     </button>
   </> : null;
-  return <main className="match">
+  return <main className="match" data-replay={replay || undefined}>
     <div
       className="court-stage"
       tabIndex={-1}
@@ -694,6 +717,7 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
       onLostPointerCapture={event => controls.touch.cancel(event.pointerId)}
     />
     <div className="court-overlays">
+      {[0,1].map(i=><div key={i} hidden className="court-name" ref={el=>{nameTags.current[i]=el}}/>)}
       <div className="overhead-meter" aria-hidden="true" ref={meterRef} hidden>
         <span className="overhead-meter__green" ref={meterGreenRef} />
         <div className="overhead-meter__fill" ref={meterFillRef} />
@@ -726,20 +750,30 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         <button className="icon-button desktop-only" aria-label="Controls" onClick={() => setShowControls(value => !value)}>?</button>
       </div>
       {hud && <div className={'scoreboard' + (scoreFlash ? ' scoring' : '')} aria-label="Scoreboard">
-        <div className="score-team"><i style={{ background: hud.teams[0].color }} /><span className="score-abbr">{hud.teams[0].abbreviation}{renderFouls(hud.teamFouls?.[0], hud.config.mode === 'regulation')}</span><strong>{hud.score[0]}</strong></div>
-        <div className="score-clock"><strong>{time(hud.clock)}</strong><span>{hud.config.mode === 'blacktop' ? 'TO ' + (hud.config.targetScore ?? 11) : 'Q' + hud.period} <b>{Math.ceil(hud.shotClock)}</b></span></div>
-        <div className="score-team"><strong>{hud.score[1]}</strong><span className="score-abbr">{hud.teams[1].abbreviation}{renderFouls(hud.teamFouls?.[1], hud.config.mode === 'regulation')}</span><i style={{ background: hud.teams[1].color }} /></div>
+        {practice ? <div className="practice-line">Practice <strong>{practiceStats?.makes??0} / {practiceStats?.attempts??0}</strong> FG</div> : <>
+          {([0,1] as const).map(i=><div className="score-team" key={i} data-possession={hud.possession===i} style={{'--club':hud.teams[i].color} as React.CSSProperties}>
+            <span>{hud.teams[i].abbreviation}</span>
+            {renderFouls(hud.teamFouls?.[i],!park)}
+            <strong>{hud.score[i]}</strong>
+          </div>)}
+          <div className="score-clock">
+            <span>{park?'TO '+(hud.config.targetScore??11):hud.period>(hud.config.periods??4)?'OT'+(hud.period-(hud.config.periods??4)):'Q'+hud.period}</span>
+            {!park&&<strong>{hud.clock<10?hud.clock.toFixed(1):time(hud.clock)}</strong>}
+            <b data-urgent={hud.shotClock<5}>{hud.shotClock<5?hud.shotClock.toFixed(1):Math.ceil(hud.shotClock)}</b>
+          </div>
+        </>}
       </div>}
       <div className="match-tools right">
         <label className="match-camera"><svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="2" y="5" width="13" height="14" rx="3"/><path d="m15 10 6-4v12l-6-4"/></svg><select aria-label="Camera" value={cameraMode} onChange={event => { setCameraMode(event.target.value as Camera); setTimeout(() => stage.current?.focus(), 0); }}>
           <option value="broadcast">Broadcast</option><option value="2k">2K</option><option value="baseline">Baseline</option><option value="courtside">Courtside</option><option value="player">Player lock</option><option value="cinematic">Cinematic</option>
         </select></label>
-        {!setup.online && <button className="icon-button" aria-label="Pause game" onClick={() => setPaused(true)}>Ⅱ</button>}
+        {!setup.online && <button className="icon-button" aria-label="Pause game" onClick={() => setPaused(true)}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2h3v12H3zm7 0h3v12h-3z"/></svg></button>}
       </div>
     </div>
 
+    {hud?.freeThrow&&<div className="line-note">Free throw {hud.freeThrow.total-hud.freeThrow.remaining+1} of {hud.freeThrow.total}</div>}
     {localPlayer && <div className="player-hud"><div className="hud-name"><i style={{ background: hud?.teams[localPlayer.side].color }} /> <strong>{localPlayer.profile.name}</strong> <small>#{localPlayer.profile.number}</small></div>
-      <div className="meter stamina" aria-label="Stamina" data-low-stamina={localPlayer.stamina < 30 || undefined}><i style={{ width: (localPlayer.stamina <= 1 ? localPlayer.stamina * 100 : localPlayer.stamina) + '%' }} /></div>
+      <div className="meter stamina" aria-label="Stamina" data-low-stamina={localPlayer.stamina < 30 || undefined}><i style={{ width: localPlayer.stamina + '%' }} /></div>
       {hud && (hud.ball.ownerId === localPlayer.id ? <div className="hud-status">
         <div className="adrenaline-pips" aria-label="Adrenaline boosts">
           {[0, 1, 2].map(idx => (
@@ -753,16 +787,18 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
         {localPlayer.action?.handsUp && <span className="ball-chip defense">HANDS UP</span>}
         {localPlayer.action?.boxOut && <span className="ball-chip defense">BOX OUT</span>}
       </div> : null)}
-      {event && event.type !== 'pass' && <p>{event.detail ?? ({ score: 'Basket', miss: 'Missed shot', rebound: 'Rebound', steal: 'Steal', block: 'Block', shot: 'Shot attempt', foul: 'Foul', turnover: 'Turnover', period: 'Period ended', assist: 'Assist', timeout: 'Timeout', substitution: 'Substitution' } as Record<string, string>)[event.type]}</p>}
+      {event && hud && hud.tick-event.tick<105 && event.type !== 'pass' && <p>{event.detail ?? ({ score: 'Basket', miss: 'Missed shot', rebound: 'Rebound', steal: 'Steal', block: 'Block', shot: 'Shot attempt', foul: 'Foul', turnover: 'Turnover', period: 'Period ended', assist: 'Assist', timeout: 'Timeout', substitution: 'Substitution' } as Record<string, string>)[event.type]}</p>}
     </div>}
     {tactics && <div className="tactical-group">{tactics}</div>}
     {hud && !paused && !finish && !error && (
       <div className="context-bar desktop-only" aria-label="Active controls">
-        <span><kbd>{formatKeys([keys.up[0], keys.left[0], keys.down[0], keys.right[0]])}</kbd> Move</span>
-        {touchContext === 'offball' ? <span><kbd>Right click / {formatKeys(keys.pass.slice(0, 1))}</kbd> Call for pass</span> : <>
-          <span><kbd>Left click / {formatKeys(keys.shoot.slice(0, 1))}</kbd> {touchContext === 'loose' ? 'Rebound' : touchContext === 'defense' ? 'Block' : 'Shoot'}</span>
-          {touchContext !== 'freeThrow' && <span><kbd>Right click / {formatKeys(keys.pass.slice(0, 1))}</kbd> {touchContext === 'offense' ? 'Pass' : 'Switch'}</span>}
-        </>}
+        <span><kbd>{[keys.up,keys.left,keys.down,keys.right].map(k=>formatKeys([k[0]])).join('')}</kbd> Move</span>
+        <span><kbd>{formatKeys(keys.sprint)}</kbd> Sprint</span>
+        {touchContext !== 'offball' && <span><kbd>{formatKeys(keys.shoot)}</kbd> {touchContext==='loose'?'Rebound':touchContext==='defense'?'Block':'Hold & release'}</span>}
+        {touchContext !== 'freeThrow' && !practice && <span><kbd>{formatKeys([keys.pass[0]])}</kbd> {touchContext==='offball'?'Call':touchContext==='offense'?'Pass':'Switch'}</span>}
+        {touchContext==='offense' && <span><kbd>{formatKeys(keys.dribble)}</kbd> Handles</span>}
+        {touchContext==='offense' && !practice && <span><kbd>{formatKeys(keys.screen)}</kbd> Pick</span>}
+        {touchContext==='defense' && <><span><kbd>{formatKeys(keys.intenseD)}</kbd> Guard</span><span><kbd>{formatKeys(keys.steal)}</kbd> Steal</span></>}
       </div>
     )}
     <TouchControls
@@ -790,18 +826,23 @@ export function Match({ setup, camera, quality, bindings, mute, onExit, onResult
       <button className="button" onClick={returnToMenu}>Leave room</button>
     </Overlay>}
     {error && <Overlay><h2>Couldn’t start the match</h2><p>{error}</p><button className="button primary" onClick={returnToMenu}>Back to menu</button></Overlay>}
-    {paused && !finish && !error && <Overlay><p className="eyebrow">GAME PAUSED</p><h2>Take a breather</h2>
+    {replay && renderer.current && <Replay frames={film.current} renderer={renderer.current} close={()=>setReplay(false)} restore={cameraMode} />}
+    {paused && !replay && !finish && !error && <Overlay><p className="eyebrow">GAME PAUSED</p><h2>{practice?'Practice':hud?.teams[0].abbreviation+' '+hud?.score[0]+' – '+hud?.score[1]+' '+hud?.teams[1].abbreviation}</h2>
       <button className="button primary" onClick={() => { setPaused(false); stage.current?.focus(); }}>Resume game</button>
       <button className="button" onClick={returnToMenu}>{onSnapshot ? 'Save and exit' : 'Back to menu'}</button>
+      {replayButton}
+      <button className="button" onClick={()=>setShowStats(!showStats)}>{showStats?'Hide stats':'Box score & shot chart'}</button>
+      {hud&&showStats&&<BoxScore state={hud}/>}
       {!setup.playerLock && bench.length > 0 && <div className="bench-panel">
-        <button className="button" onClick={() => { benchAction.current = { timeout: true }; setPaused(false); stage.current?.focus(); }}>Call timeout</button>
+        {!practice && <button className="button" disabled={hud?.ball.kind!=='held'||!!hud.freeThrow||!!hud.shotMeter} onClick={() => { benchAction.current = { timeout: true }; setPaused(false); stage.current?.focus(); }}>Call timeout</button>}
         <label>Bench player <select value={benchPlayer} onChange={event => setBenchPlayer(event.target.value)}><option value="">Select substitute</option>{bench.map(player => <option key={player.id} value={player.id}>{player.name}</option>)}</select></label>
-        <button className="button" disabled={!benchPlayer} onClick={() => { benchAction.current = { substituteId: benchPlayer }; setBenchPlayer(''); setPaused(false); stage.current?.focus(); }}>Substitute {localPlayer?.profile.name ?? 'selected player'}</button>
+        <button className="button" disabled={!benchPlayer || hud?.phase!=='live'||hud.ball.kind!=='held'||!!hud.freeThrow||!!hud.shotMeter} onClick={() => { benchAction.current = { substituteId: benchPlayer }; setBenchPlayer(''); setPaused(false); stage.current?.focus(); }}>Substitute {localPlayer?.profile.name ?? 'selected player'}</button>
       </div>}
     </Overlay>}
-    {finish && hud && !error && <Overlay>
+    {finish && !replay && hud && !error && <Overlay>
       <p className="eyebrow">FINAL SCORE</p>
       <h2>{hud.teams[hud.score[0] > hud.score[1] ? 0 : 1].name} win</h2>
+      {replayButton}
       <div className="final-score">{hud.score[0]} <span>–</span> {hud.score[1]}</div>
       <button className="button primary" onClick={() => setShowStats(value => !value)}>{showStats ? 'Close box score' : 'View box score'}</button>
       <button className="button" onClick={returnToMenu}>Back to menu</button>

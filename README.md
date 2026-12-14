@@ -2,13 +2,23 @@
 
 Hardwood Dynasty is a browser basketball game with five-on-five, practice, configurable Blacktop, multi-season franchise management, a player career, and a separate private-room server.
 
+## On the floor
+
+Live games run a fixed 60 Hz simulation with five contact checks per frame during shot flight. The release meter follows the shooter. Catching in rhythm, defensive pressure, balance and fatigue affect the timing window. The lime underline on the scoreboard shows possession. A blue name under a teammate indicates your pass target.
+
+- Hold **Space** and release in the green. Tap for an assisted shot. Drive with **Shift** to finish above the rim when the lane and player allow it. Use **V** for a pump fake.
+- Press **K** with a direction for a move. Go sideways to cross, back to step back, or forward for a hesitation. Chain moves using the three energy pips. Hold **L** to post up.
+- Call a screen with **G**, choose roll or fade with **F**, and use **R** to cycle tactics. Use **Tab** and a number for icon passing. **U**, **I** and **O** throw bounce, lob and flashy passes.
+- On defense, **L** assists lateral containment, **H** raises hands, **X** reaches and **Space** jumps. Hold **L** during a shot to box out. **E** switches defenders.
+- **Practice** lets you choose any shooter and returns the ball after each attempt. Pause with **Escape** to review your shot chart or watch up to seven seconds of instant replay. Replays are local to the current session.
+
 ## Play
 
 Open the [game](https://hardwood-dynasty-chi.vercel.app/). Use **Play Now** to choose teams and period length. In **Rosters**, open a player's card to compare attributes and inspect their grade.
 
 - **Desktop** — Move with WASD or arrows and sprint with Shift. Left-click the court or press Space to shoot. Tap for an assisted release or hold to time it. Right-click a teammate to pass directly, or press E or J for a pass in your movement direction. On defense, left-click to block and right-click to switch.
 - **Phone** — Touch the lower-left movement area and drag from where your thumb lands. Push past the ring to sprint. Tap Shoot or hold and release. Tap Pass for a quick pass, swipe from Pass toward a teammate, or tap a teammate directly. More opens advanced moves.
-- **Dribbling** — While moving with the ball, cut sharply across your body to bounce it into the outside hand. Players keep dribbling on the same side through small corrections. A standard gamepad is also supported.
+- **Dribbling** — Swipe the Cross button on a touch screen for a directional move. A standard gamepad is also supported.
 - **Settings** changes controls, camera, and graphics. **Courtside** and **Player lock** offer closer views.
 
 Franchise, MyPlayer, downloaded rosters, settings, and suspended exhibition games are saved in the current browser. Export roster packs in **Rosters**. A franchise keeps its own roster as trades and seasons progress.

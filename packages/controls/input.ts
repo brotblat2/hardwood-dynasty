@@ -107,7 +107,7 @@ export const KEYBOARD_HINTS = [
 ] as const;
 
 export const GAMEPAD_HINTS = [
-  ['Move', 'Left stick or D-pad'], ['Sprint / Turbo', 'RT / R2'], ['Shoot / Pro-Stick', 'X / Square (Tap = Fake) or Right Stick'],
+  ['Move', 'Left stick or D-pad'], ['Sprint / Turbo', 'RT / R2'], ['Shoot / Pro-Stick', 'X / Square (tap for assist) or Right Stick'],
   ['Pass / Switch (Def)', 'A / Cross (Def = Switch)'], ['Bounce / Lob / Flashy', 'LT+A / L3+A / RB+A'],
   ['Icon Pass', 'View/Back, then X / B / Y / A'], ['Post-Up / Intense-D / Box Out', 'LT / L2'],
   ['Hands-Up Contest (Def)', 'Hold Right Stick (No fly-by)'], ['Jump Block / Rebound', 'Y / Triangle'],
